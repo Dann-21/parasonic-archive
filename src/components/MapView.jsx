@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { recordings } from '../data/recordings'
-import { catColors, elementColorMap, elementsForRecording, ElementTags, Waveform } from './ListView'
+import { catColors, elementColors, elementsForRecording } from '../shared/archive'
+import { usePlayer } from '../shared/usePlayer'
+import PlayerBar from './PlayerBar'
 import './MapView.css'
 
 const cityCoords = {
@@ -48,166 +50,99 @@ function jitteredCoords(recording) {
   return [base[0] + Math.cos(angle) * dist, base[1] + Math.sin(angle) * dist]
 }
 
-// a wide, soft blend zone in the middle — each color still holds its own
-// end, but they genuinely fade into one another rather than sitting apart
-function mapBlendStops(colors) {
+// overlapping soft clouds, each fading to nothing before it reaches an edge
+function clouds(colors) {
   const n = colors.length
-  const segment = 100 / n
-  const blend = segment * 0.45
-  const stops = []
-  colors.forEach((color, i) => {
-    const start = i * segment
-    const end = (i + 1) * segment
-    stops.push({ offset: i === 0 ? 0 : start + blend, color })
-    stops.push({ offset: i === n - 1 ? 100 : end - blend, color })
-  })
-  return stops
-}
-
-function gradientFromElementColors(colors) {
-  if (colors.length === 0) return 'transparent'
-  if (colors.length === 1) return `radial-gradient(circle, ${colors[0]} 0%, ${colors[0]} 30%, transparent 75%)`
-  const stops = mapBlendStops(colors)
-  const stopStr = stops.map((s) => `${s.color} ${s.offset}%`).join(', ')
-  return `linear-gradient(90deg, ${stopStr})`
+  return colors.map((color, i) => {
+    const x = n === 1 ? 50 : 50 + Math.cos((i / n) * Math.PI * 2 + 2.6) * 17
+    const y = n === 1 ? 50 : 50 + Math.sin((i / n) * Math.PI * 2 + 2.6) * 11
+    const reach = n === 1 ? 50 : 36
+    return `radial-gradient(circle at ${x.toFixed(0)}% ${y.toFixed(0)}%, ${color}d9 0%, ${color}85 ${reach * 0.35}%, ${color}2b ${reach * 0.7}%, ${color}00 ${reach}%)`
+  }).join(',')
 }
 
 function detailsHtml(r) {
-  return `<div class="comic-box"><div class="comic-bar">DETAILS</div><div class="comic-body"><div class="comic-line"><strong>Mic:</strong> ${r.micMethod}</div><div class="comic-line">${r.description || 'No story added yet for this recording.'}</div></div></div>`
+  return `<h3>Details</h3><p><strong>Mic:</strong> ${r.micMethod}</p><p>${r.description || 'No story added yet for this recording.'}</p>`
 }
 
 export default function MapView() {
-  const mapContainerRef = useRef(null)
+  const boxRef = useRef(null)
   const mapRef = useRef(null)
+  const player = usePlayer()
+  const { play, pause } = player
   const [selectedId, setSelectedId] = useState(null)
-  const [playingId, setPlayingId] = useState(null)
-  const [progress, setProgress] = useState(0)
-
-  function handlePlayingChange(r, playing) {
-    if (playing) setPlayingId(r.id)
-    else setPlayingId((prev) => (prev === r.id ? null : prev))
-  }
 
   useEffect(() => {
-    const map = L.map(mapContainerRef.current, {
-      zoomControl: true,
-      attributionControl: true,
-      worldCopyJump: true,
-    }).setView([49, 9], 5)
+    const box = boxRef.current
+    const map = L.map(box, { worldCopyJump: true, zoomControl: false, minZoom: 3 }).setView([49, 9], 5)
     mapRef.current = map
+    L.control.zoom({ position: 'topright' }).addTo(map)
 
-    L.tileLayer('https://services.arcgisonline.com/arcgis/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
-  attribution: '&copy; Esri, HERE, Garmin, &copy; OpenStreetMap contributors',
-  maxZoom: 16,
-}).addTo(map)
+    const tiles = 'https://services.arcgisonline.com/arcgis/rest/services/Canvas/World_Dark_Gray_'
+    L.tileLayer(tiles + 'Base/MapServer/tile/{z}/{y}/{x}', {
+      attribution: '&copy; Esri, HERE, Garmin, &copy; OpenStreetMap contributors', maxZoom: 16, className: 'tiles-base',
+    }).addTo(map)
+    L.tileLayer(tiles + 'Reference/MapServer/tile/{z}/{y}/{x}', { maxZoom: 16, className: 'tiles-names' }).addTo(map)
 
-L.tileLayer('https://services.arcgisonline.com/arcgis/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
-  maxZoom: 16,
-}).addTo(map)
-
-    map.on('zoomend', () => {
-      const el = mapContainerRef.current
-      if (!el) return
-      if (map.getZoom() >= 10) el.classList.add('zoomed-in')
-      else el.classList.remove('zoomed-in')
-    })
-    function updateMarkerScale() {
-      const el = mapContainerRef.current
-      if (!el) return
+    function fitMarkers() {
       const zoom = map.getZoom()
-      const scale = Math.min(1, Math.max(0.35, (zoom - 3) / 7))
-      el.style.setProperty('--marker-scale', scale)
+      box.classList.toggle('zoomed-in', zoom >= 10)
+      box.style.setProperty('--marker-scale', Math.min(1, Math.max(0.55, (zoom - 3) / 7)))
     }
-    map.on('zoom', updateMarkerScale)
-    updateMarkerScale()
+    map.on('zoom', fitMarkers)
+    fitMarkers()
 
     recordings.forEach((r) => {
+      // a twin shares one place on the map with its conducted version
       if (r.frequencyCategory === 'Infrasound' && r.twinId) return
-
       const coords = jitteredCoords(r)
       if (!coords) return
 
-      const twin = r.twinId ? recordings.find((x) => x.id === r.twinId) : null
-      const ringColorA = catColors[r.frequencyCategory]
-      const ringColorB = twin ? catColors[twin.frequencyCategory] : ringColorA
-
-      const cloudBg = twin
-        ? `conic-gradient(${ringColorA} 0deg, ${ringColorA} 165deg, ${ringColorB} 195deg, ${ringColorB} 345deg, ${ringColorA} 360deg)`
-        : `radial-gradient(circle, ${ringColorA} 0%, ${ringColorA} 20%, transparent 82%)`
-
-      const cloudColors = elementsForRecording(r).map((el) => elementColorMap[el])
-      const blendBg = gradientFromElementColors(cloudColors)
-      const blendHtml = cloudColors.length > 0
-        ? `<div class="element-blend" style="--blend-bg:${blendBg};"></div>`
-        : ''
+      const twin = r.twinId && recordings.find((x) => x.id === r.twinId)
+      const own = [catColors[r.frequencyCategory]]
+      if (twin) own.push(catColors[twin.frequencyCategory])
+      const elements = elementsForRecording(r).map((el) => elementColors[el])
 
       const icon = L.divIcon({
-        className: 'bubble-marker-wrap',
-        html: `<div class="bubble-marker" style="--cloud-bg:${cloudBg}; --ring-color:${ringColorA};"><div class="bubble-inner">${blendHtml}</div></div>`,
-        iconSize: [70, 70],
-        iconAnchor: [35, 35],
+        className: 'cloud-wrap',
+        html: `<div class="cloud"><i class="cloud-type" style="background:${clouds(own)}"></i><i class="cloud-elements" style="background:${clouds(elements.length ? elements : own)}"></i></div>`,
+        iconSize: [74, 74],
+        iconAnchor: [37, 37],
       })
-      L.marker(coords, { icon })
-        .addTo(map)
-        .bindPopup(detailsHtml(r), { className: 'comic-popup-wrap', maxWidth: 260 })
+      const marker = L.marker(coords, { icon, title: r.title, alt: r.title })
+      marker.addTo(map)
+        .bindPopup(detailsHtml(r), { className: 'details', maxWidth: 270, offset: [0, -10] })
         .on('click', () => {
           setSelectedId(r.id)
-          map.flyTo(coords, 12, { duration: 1 })
+          play(r)
+          map.flyTo(coords, Math.max(12, map.getZoom()), { duration: 1 })
         })
+        .on('popupopen', () => marker.getElement()?.classList.add('open'))
+        .on('popupclose', () => marker.getElement()?.classList.remove('open'))
     })
 
     return () => map.remove()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [play])
 
-  useEffect(() => {
-    setPlayingId(selectedId || null)
-  }, [selectedId])
+  function close() {
+    pause()
+    setSelectedId(null)
+    mapRef.current?.closePopup()
+  }
 
   const selected = recordings.find((r) => r.id === selectedId)
 
   return (
-    <div className="map-page">
-      <div className="map-canvas" ref={mapContainerRef}></div>
+    <main className={'map-page' + (selected ? ' has-player' : '')}>
+      <div className="map-canvas" ref={boxRef}></div>
       {selected && (
-        <>
-        <div className="map-sidebar">
-          <button className="sidebar-close" onClick={() => setSelectedId(null)}>✕ Close</button>
-          <div className="sidebar-title">{selected.location}</div>
-          <div className="sidebar-rec">
-            <div className="sidebar-rec-top">
-              <span className="cat-tag" style={{ color: catColors[selected.frequencyCategory], borderColor: catColors[selected.frequencyCategory] }}>
-                {selected.frequencyCategory}
-              </span>
-              <button className="play-btn" onClick={() => handlePlayingChange(selected, playingId !== selected.id)}>
-                {playingId === selected.id ? '❚❚' : '▶'}
-              </button>
-            </div>
-            <div className="sidebar-rec-title">{selected.title}</div>
-            <Waveform
-              key={selected.id}
-              recording={selected}
-              isPlaying={playingId === selected.id}
-              onPlayingChange={(playing) => handlePlayingChange(selected, playing)}
-              onProgressChange={setProgress}
-            />
-            <div className="sidebar-rec-meta">{selected.date}</div>
-            <ElementTags elements={elementsForRecording(selected)} />
-          </div>
-        </div>
-        <div className="mini-player">
-          <div className="mini-player-progress"><div className="mini-player-progress-fill" style={{ width: `${progress * 100}%` }}></div></div>
-          <div className="mini-player-info">
-            <div className="mini-player-title">{selected.title}</div>
-            <div className="mini-player-meta">{selected.frequencyCategory}</div>
-          </div>
-          <button className="mini-player-playbtn" onClick={() => handlePlayingChange(selected, playingId !== selected.id)}>
-            {playingId === selected.id ? '❚❚' : '▶'}
-          </button>
-          <button className="mini-player-close" onClick={() => setSelectedId(null)}>✕</button>
-        </div>
-        </>
+        <PlayerBar
+          recording={selected}
+          player={player}
+          meta={`${selected.frequencyCategory}, ${selected.location}, ${selected.date}`}
+          onClose={close}
+        />
       )}
-    </div>
+    </main>
   )
 }

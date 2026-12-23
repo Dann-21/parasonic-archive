@@ -1,125 +1,10 @@
-import { useState, useRef, useEffect } from 'react'
-import * as Tone from 'tone'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { recordings } from '../data/recordings'
-import { allEntities, connectedTo, matchesElement, previewUrlFor } from './ListView'
+import { allEntities, connectedTo, elementColors, entityElements, matchesElement, previewUrlFor } from '../shared/archive'
+import Plate from './Plate'
 import './RadioView.css'
 
-const elementNames = ['Ground', 'Water', 'Wind', 'Metal', 'Electricity', 'Biological', 'Heat']
-
-function recordingsForEntityStation(entityName) {
-  const frontier = connectedTo(entityName)
-  return recordings.filter((r) => r.entities.includes(entityName) || r.entities.some((e) => frontier.has(e)))
-}
-function recordingsForElementStation(elementName) {
-  return recordings.filter((r) => matchesElement(r, elementName))
-}
-
-function Dial({ mode, stations, tunedStation, onTune }) {
-  const scrollRef = useRef(null)
-  const timeoutRef = useRef(null)
-  const draggingRef = useRef(false)
-  const dragStartXRef = useRef(0)
-  const dragStartScrollRef = useRef(0)
-
-  useEffect(() => {
-    const container = scrollRef.current
-    if (!container) return
-    const target = container.querySelector(`[data-station="${CSS.escape(tunedStation)}"]`)
-    if (target) target.scrollIntoView({ inline: 'center', behavior: 'auto', block: 'nearest' })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode])
-
-  function handleScroll() {
-    clearTimeout(timeoutRef.current)
-    timeoutRef.current = setTimeout(() => {
-      const container = scrollRef.current
-      if (!container) return
-      const center = container.scrollLeft + container.clientWidth / 2
-      let closest = null
-      let closestDist = Infinity
-      container.querySelectorAll('.dial-station').forEach((el) => {
-        const elCenter = el.offsetLeft + el.offsetWidth / 2
-        const dist = Math.abs(elCenter - center)
-        if (dist < closestDist) { closestDist = dist; closest = el.dataset.station }
-      })
-      if (closest && closest !== tunedStation) onTune(closest)
-    }, 150)
-  }
-
-  function handlePointerDown(e) {
-    if (e.pointerType !== 'mouse') return
-    draggingRef.current = true
-    dragStartXRef.current = e.clientX
-    dragStartScrollRef.current = scrollRef.current.scrollLeft
-    scrollRef.current.setPointerCapture(e.pointerId)
-  }
-  function handlePointerMove(e) {
-    if (!draggingRef.current) return
-    const deltaX = (e.clientX - dragStartXRef.current) * 8
-    scrollRef.current.scrollLeft = dragStartScrollRef.current - deltaX
-    handleScroll()
-  }
-  function handlePointerUp() {
-    draggingRef.current = false
-  }
-
-  return (
-    <div className="dial-wrap">
-      <div className="dial-needle"></div>
-      <div
-        className="dial-scroll"
-        ref={scrollRef}
-        onScroll={handleScroll}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerLeave={handlePointerUp}
-      >
-        <div className="dial-pad"></div>
-        {stations.map((s) => (
-          <div key={s} className={'dial-station' + (s === tunedStation ? ' tuned' : '')} data-station={s}>
-            {s.toUpperCase()}
-          </div>
-        ))}
-        <div className="dial-pad"></div>
-      </div>
-    </div>
-  )
-}
-
-function Fader({ value, min, max, onChange }) {
-  const trackRef = useRef(null)
-  const draggingRef = useRef(false)
-
-  function updateFromClientX(clientX) {
-    const track = trackRef.current
-    if (!track) return
-    const rect = track.getBoundingClientRect()
-    const fraction = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width))
-    onChange(min + fraction * (max - min))
-  }
-
-  function handlePointerDown(e) {
-    draggingRef.current = true
-    e.target.setPointerCapture(e.pointerId)
-    updateFromClientX(e.clientX)
-  }
-  function handlePointerMove(e) {
-    if (!draggingRef.current) return
-    updateFromClientX(e.clientX)
-  }
-  function handlePointerUp() {
-    draggingRef.current = false
-  }
-
-  const fraction = (value - min) / (max - min)
-
-  return (
-    <div className="fader-track" ref={trackRef} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerLeave={handlePointerUp}>
-      <div className="fader-cap" style={{ left: `${fraction * 100}%` }}></div>
-    </div>
-  )
-}
+const elementStations = ['Electricity', 'Water', 'Wind', 'Biological', 'Ground', 'Metal', 'Heat']
 
 function shuffle(arr) {
   const copy = [...arr]
@@ -130,126 +15,197 @@ function shuffle(arr) {
   return copy
 }
 
+function recordingsFor(station, mode) {
+  if (mode === 'elements') return recordings.filter((r) => matchesElement(r, station))
+  const near = connectedTo(station)
+  return recordings.filter((r) => r.entities.some((e) => e === station || near.has(e)))
+}
+
+const angleOf = (index, count) => ((-90 + (index * 360) / count) * Math.PI) / 180
+
 export default function RadioView() {
+  const [objectStations] = useState(() => shuffle(allEntities)) // a new order on every visit
   const [power, setPower] = useState(false)
   const [mode, setMode] = useState('elements')
-  const [tunedStation, setTunedStation] = useState(elementNames[0])
+  const [index, setIndex] = useState(6)
   const [volume, setVolume] = useState(0.8)
-    const [shuffledEntities] = useState(() => shuffle(allEntities))
+  const [sounding, setSounding] = useState(false)
+  const [trouble, setTrouble] = useState(false)
 
-  const playerRef = useRef(null)
-  const volumeNodeRef = useRef(null)
+  const audioRef = useRef(null)
   const queueRef = useRef([])
-  const lastTrackIdRef = useRef(null)
-  const manualStopRef = useRef(false)
-  const startedRef = useRef(false)
-  const modeRef = useRef(mode)
-  const stationRef = useRef(tunedStation)
+  const lastRef = useRef(null)
+  const failsRef = useRef(0)
+  const tunedRef = useRef({ station: 'Heat', mode: 'elements' })
+  const timerRef = useRef(0)
+  const plateRef = useRef(null)
+  const draggingRef = useRef(false)
 
-  useEffect(() => { modeRef.current = mode }, [mode])
-  useEffect(() => { stationRef.current = tunedStation }, [tunedStation])
+  const stations = mode === 'elements' ? elementStations : objectStations
+  const station = stations[index]
 
-  function buildQueue(stationName, stationMode) {
-    const matches = stationMode === 'elements' ? recordingsForElementStation(stationName) : recordingsForEntityStation(stationName)
-    queueRef.current = [...matches].sort(() => Math.random() - 0.5)
-  }
-
-  async function playNext() {
-    if (queueRef.current.length === 0) buildQueue(stationRef.current, modeRef.current)
-    if (queueRef.current.length === 0) return
-    let next = queueRef.current.shift()
-    if (next.id === lastTrackIdRef.current && queueRef.current.length > 0) {
-      queueRef.current.push(next)
-      next = queueRef.current.shift()
+  // plays the station's recordings in random order, for ever
+  const playNext = useCallback(() => {
+    const audio = audioRef.current
+    if (!audio) return
+    if (queueRef.current.length === 0) {
+      const { station: name, mode: kind } = tunedRef.current
+      queueRef.current = shuffle(recordingsFor(name, kind))
+      if (queueRef.current.length > 1 && queueRef.current[0].id === lastRef.current) queueRef.current.push(queueRef.current.shift())
     }
-    lastTrackIdRef.current = next.id
-    await playerRef.current.load(previewUrlFor(next))
-    playerRef.current.start()
-  }
+    const next = queueRef.current.shift()
+    if (!next) return
+    lastRef.current = next.id
+    audio.src = previewUrlFor(next)
+    audio.play().catch(() => {})
+  }, [])
 
-  async function ensureStarted() {
-    if (startedRef.current) return
-    await Tone.start()
-    const volumeNode = new Tone.Gain(volume).toDestination()
-    const player = new Tone.Player({ loop: false })
-    player.connect(volumeNode)
-    player.onstop = () => {
-      if (manualStopRef.current) { manualStopRef.current = false; return }
-      playNext()
+  useEffect(() => {
+    const audio = new Audio()
+    audioRef.current = audio
+    const playing = () => { failsRef.current = 0; setTrouble(false); setSounding(true) }
+    const quiet = () => setSounding(false)
+    const failed = () => {
+      if (!audio.getAttribute('src')) return
+      setSounding(false)
+      failsRef.current += 1
+      if (failsRef.current < 4) playNext()
+      else setTrouble(true)
     }
-    playerRef.current = player
-    volumeNodeRef.current = volumeNode
-    startedRef.current = true
-  }
+    audio.addEventListener('playing', playing)
+    audio.addEventListener('waiting', quiet)
+    audio.addEventListener('pause', quiet)
+    audio.addEventListener('ended', playNext)
+    audio.addEventListener('error', failed)
+    return () => {
+      clearTimeout(timerRef.current)
+      audio.removeEventListener('playing', playing)
+      audio.removeEventListener('waiting', quiet)
+      audio.removeEventListener('pause', quiet)
+      audio.removeEventListener('ended', playNext)
+      audio.removeEventListener('error', failed)
+      audio.pause()
+      audio.removeAttribute('src')
+      audio.load()
+      audioRef.current = null
+    }
+  }, [playNext])
 
-  async function togglePower() {
+  useEffect(() => { if (audioRef.current) audioRef.current.volume = volume }, [volume])
+
+  function togglePower() {
+    clearTimeout(timerRef.current)
+    failsRef.current = 0
+    setTrouble(false)
     if (power) {
-      manualStopRef.current = true
-      playerRef.current?.stop()
+      audioRef.current.pause()
       setPower(false)
     } else {
       setPower(true)
-      await ensureStarted()
-      buildQueue(tunedStation, mode)
+      queueRef.current = []
       playNext()
     }
   }
 
-  async function tuneTo(stationName) {
-    setTunedStation(stationName)
+  function tune(nextIndex, nextMode = mode) {
+    if (nextIndex === index && nextMode === mode) return
+    setIndex(nextIndex)
+    setMode(nextMode)
+    tunedRef.current = { mode: nextMode, station: (nextMode === 'elements' ? elementStations : objectStations)[nextIndex] }
+    queueRef.current = []
+    failsRef.current = 0
+    setTrouble(false)
     if (!power) return
-    await ensureStarted()
-    manualStopRef.current = true
-    playerRef.current.stop()
-    buildQueue(stationName, mode)
-    playNext()
+    // sweeping past stations stays silent until the dial rests on one
+    audioRef.current.pause()
+    clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(playNext, 260)
   }
 
-  async function toggleMode() {
-    const newMode = mode === 'elements' ? 'entities' : 'elements'
-    const newStation = newMode === 'elements' ? elementNames[0] : shuffledEntities[0]
-    setMode(newMode)
-    setTunedStation(newStation)
-    if (power) {
-      await ensureStarted()
-      manualStopRef.current = true
-      playerRef.current.stop()
-      buildQueue(newStation, newMode)
-      playNext()
-    }
+  function tuneAt(event) {
+    const box = plateRef.current.getBoundingClientRect()
+    const degrees = (Math.atan2(event.clientY - box.top - box.height / 2, event.clientX - box.left - box.width / 2) * 180) / Math.PI
+    const count = stations.length
+    tune(((Math.round((degrees + 90) / (360 / count)) % count) + count) % count)
   }
 
-  useEffect(() => {
-    if (volumeNodeRef.current) volumeNodeRef.current.gain.value = volume
-  }, [volume])
+  function handleKey(event) {
+    const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key]
+    if (!step) return
+    event.preventDefault()
+    tune((index + step + stations.length) % stations.length)
+  }
 
-  useEffect(() => {
-    return () => {
-      manualStopRef.current = true
-      playerRef.current?.dispose()
-      volumeNodeRef.current?.dispose()
-    }
-  }, [])
+  const longest = Math.max(...station.split(' ').map((w) => w.length))
+  const color = elementColors[mode === 'elements' ? station : entityElements[station]?.[0]] || elementColors.Metal
 
-    const stations = mode === 'elements' ? elementNames : shuffledEntities
+  let line = 'Off. The plate is at rest.'
+  if (trouble) line = 'The recordings are not loading. Check your connection, then press Stop and Listen.'
+  else if (power && mode === 'elements') line = `Everything the archive holds of ${station.toLowerCase()}, one recording after another.`
+  else if (power) line = 'Every recording that has touched this object, or something it touched.'
 
   return (
-    <div className="radio-page">
-      <div className="radio-body">
-        <div className="radio-grille"></div>
-        <div className="radio-display">
-          <div className="radio-display-label">{power ? 'TUNED TO' : 'OFF AIR'}</div>
-          <div className="radio-display-station">{power ? tunedStation.toUpperCase() : '— — —'}</div>
+    <div className={'radio' + (power ? ' on' : '')}>
+      <div className="radio-side">
+        <div className="radio-words" aria-live="polite">
+          <h1 className="radio-station" style={{ '--letters': Math.max(longest, 5), color: power ? color : undefined }}>{station}</h1>
+          <p>{line}</p>
         </div>
-        <Dial mode={mode} stations={stations} tunedStation={tunedStation} onTune={tuneTo} />
         <div className="radio-controls">
-          <button className={'radio-power' + (power ? ' on' : '')} onClick={togglePower}>⏻</button>
-            <Fader value={volume} min={0} max={1} onChange={setVolume} />
-          <button className="radio-switch" onClick={toggleMode}>
-            <span className={mode === 'entities' ? 'active' : ''}>NT</span>
-            <span className={mode === 'elements' ? 'active' : ''}>MT</span>
-          </button>
+          <button type="button" className="radio-power" onClick={togglePower}>{power ? 'Stop' : 'Listen'}</button>
+          <label className="radio-volume">
+            Volume
+            <input type="range" min="0" max="100" value={Math.round(volume * 100)} onChange={(e) => setVolume(Number(e.target.value) / 100)} />
+          </label>
+          <div className="radio-switch" role="group" aria-label="Tune by">
+            <button type="button" title="Objects" aria-label="Objects" aria-pressed={mode === 'entities'} onClick={() => mode !== 'entities' && tune(0, 'entities')}>NT</button>
+            <button type="button" title="Elements" aria-label="Elements" aria-pressed={mode === 'elements'} onClick={() => mode !== 'elements' && tune(0, 'elements')}>MT</button>
+          </div>
         </div>
+      </div>
+
+      <div className="radio-dial">
+        <div
+          className="radio-plate"
+          ref={plateRef}
+          role="slider"
+          tabIndex={0}
+          aria-label="Tuning"
+          aria-valuemin={1}
+          aria-valuemax={stations.length}
+          aria-valuenow={index + 1}
+          aria-valuetext={station}
+          onKeyDown={handleKey}
+          onPointerDown={(e) => { draggingRef.current = true; e.currentTarget.setPointerCapture(e.pointerId); tuneAt(e) }}
+          onPointerMove={(e) => { if (draggingRef.current) tuneAt(e) }}
+          onPointerUp={() => { draggingRef.current = false }}
+          onPointerCancel={() => { draggingRef.current = false }}
+        >
+          <Plate angle={angleOf(index, stations.length)} sounding={power && sounding} volume={volume} color={color} />
+          {mode === 'entities' && (
+            <svg aria-hidden="true" className="radio-ticks" viewBox="-116 -116 232 232">
+              {stations.map((name, i) => {
+                const a = angleOf(i, stations.length)
+                return <line key={name} x1={Math.cos(a) * 105} y1={Math.sin(a) * 105} x2={Math.cos(a) * 109} y2={Math.sin(a) * 109} />
+              })}
+            </svg>
+          )}
+        </div>
+        {mode === 'elements' && stations.map((name, i) => {
+          const a = angleOf(i, stations.length)
+          const c = Math.cos(a), s = Math.sin(a)
+          return (
+            <button
+              key={name}
+              type="button"
+              className={'radio-label' + (i === index ? ' tuned' : '')}
+              style={{ '--c': c, '--s': s, '--shift': Math.abs(c) < 0.5 ? '-50%' : c > 0 ? '0%' : '-100%' }}
+              onClick={() => tune(i)}
+            >
+              {name}
+            </button>
+          )
+        })}
       </div>
     </div>
   )

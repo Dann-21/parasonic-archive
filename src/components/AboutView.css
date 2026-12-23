@@ -1,48 +1,21 @@
-.about-page {
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 0 20px 80px;
+.about-page { max-width: 1440px; margin: 0 auto; padding: 30px 48px 100px; }
+.about-page h1 { margin: 0 0 14px; max-width: 900px; font-family: var(--display); font-weight: 440; font-size: 92px; line-height: 1.04; }
+.about-page h1 + .about-subtitle { margin: 0 0 56px; font-size: 21px; color: var(--mute); }
+
+/* heading on the left, reading column on the right */
+.about-page section { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 68ch); column-gap: 56px; margin-bottom: 64px; font-size: 17px; line-height: 1.65; }
+.about-page section > * { grid-column: 2; }
+.about-page h2, .about-page h3 { grid-column: 1; grid-row: 1 / span 6; margin: 0; font-family: var(--display); font-weight: 440; font-size: 40px; line-height: 1.14; color: var(--blue); }
+.about-page p, .about-page p2 { display: block; margin: 0 0 20px; color: var(--air); }
+.about-page section > p2.about-subtitle { font-size: 19px; }
+.about-page section > p.about-subtitle { padding-left: 20px; border-left: 2px solid var(--signal); color: var(--mute); }
+.about-page a { color: var(--signal); overflow-wrap: anywhere; }
+
+@media (max-width: 900px) {
+  .about-page { padding: 20px 18px 70px; }
+  .about-page h1 { font-size: 54px; }
+  .about-page h1 + .about-subtitle { margin-bottom: 36px; font-size: 18px; }
+  .about-page section { display: block; margin-bottom: 44px; }
+  .about-page h2, .about-page h3 { margin-bottom: 16px; font-size: 36px; }
+  .about-page section > p2.about-subtitle { font-size: 17px; }
 }
-.about-page h1 {
-  font-size: 28px;
-  letter-spacing: 0.05em;
-  margin-bottom: 4px;
-}
-.about-subtitle {
-  font-style: italic;
-  color: #7c8a80;
-  margin-bottom: 40px;
-  font-size: 12px;
-}
-.about-page section { margin-bottom: 36px; }
-.about-page h2 {
-  font-size: 15px;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: #e4402a;
-  margin-bottom: 14px;
-  border-bottom: 1px solid #2a2f2b;
-  padding-bottom: 8px;
-}
-.about-page h3 {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: #ffffff;
-  margin-bottom: 14px;
-  border-bottom: 1px solid #2a2f2b;
-  padding-bottom: 8px;
-}
-.about-page p {
-  font-size: 14px;
-  line-height: 1.8;
-  color: #e8e4da;
-  margin-bottom: 16px;
-}
-.about-page p2 {
-  font-size: 12px;
-  line-height: 1.8;
-  color: #f10101;
-  margin-bottom: 16px;
-}
-.about-page a { color: #6fa3c9; }

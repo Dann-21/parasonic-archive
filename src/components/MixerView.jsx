@@ -1,10 +1,29 @@
-import { useState, useRef, useEffect } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import * as Tone from 'tone'
 import { recordings } from '../data/recordings'
-import { previewUrlFor, catColors } from './ListView'
+import { catColors, previewUrlFor } from '../shared/archive'
+import { CategoryTag } from './Tags'
+import { CloseIcon, PlayButton } from './Icons'
 import './MixerView.css'
 
 const MAX_LAYERS = 4
+const KNOB_RINGS = [0, 1, 2, 3, 4, 5]
+
+const startSettings = {
+  volume: 0.8, reverb: 0, phaser: 0, delay: 0, delayCharacter: 'medium', distortion: 0, filter: 0, transpose: 0,
+}
+const emptyLayer = () => ({ recording: null, status: 'empty', playing: false, ...startSettings })
+
+const percent = (v) => `${Math.round(v * 100)}%`
+const knobs = [
+  { key: 'volume', label: 'Volume', min: 0, max: 1, show: percent },
+  { key: 'reverb', label: 'Reverb', min: 0, max: 1, show: percent },
+  { key: 'phaser', label: 'Phaser', min: 0, max: 1, show: percent },
+  { key: 'delay', label: 'Delay', min: 0, max: 1, show: percent },
+  { key: 'distortion', label: 'Drive', min: 0, max: 1, show: percent },
+  { key: 'transpose', label: 'Transpose', min: -12, max: 12, step: 1, show: (v) => `${v > 0 ? '+' : ''}${v.toFixed(0)} st` },
+  { key: 'filter', label: 'Filter', min: -1, max: 1, show: (v) => (Math.abs(v) < 0.03 ? 'Open' : v > 0 ? 'High-pass' : 'Low-pass') },
+]
 
 function interleave(left, right) {
   const length = left.length + right.length
@@ -54,69 +73,95 @@ function audioBufferToWav(buffer) {
   return encodeWAV(samples, buffer.sampleRate, buffer.numberOfChannels)
 }
 
-export function Knob({ label, value, min, max, onChange, displayValue }) {
-  const draggingRef = useRef(false)
-  const startYRef = useRef(0)
-  const startValueRef = useRef(0)
+function applySetting(chain, key, value) {
+  if (key === 'volume') chain.volume.gain.rampTo(value, 0.03)
+  else if (key === 'reverb' || key === 'phaser' || key === 'delay' || key === 'distortion') chain[key].wet.rampTo(value, 0.03)
+  else if (key === 'transpose') chain.player.playbackRate = Math.pow(2, value / 12)
+  else if (key === 'filter') {
+    // left closes from the top (low-pass), right closes from the bottom (high-pass)
+    chain.filter.type = value > 0 ? 'highpass' : 'lowpass'
+    chain.filter.frequency.rampTo(value > 0 ? 20 + value * 2000 : 20000 + value * 18000, 0.03)
+  } else if (key === 'delayCharacter') {
+    const [time, feedback] = { short: [0.08, 0.2], medium: [0.25, 0.35], long: [0.5, 0.5] }[value]
+    chain.delay.delayTime.value = time
+    chain.delay.feedback.value = feedback
+  }
+}
 
-  function handlePointerDown(e) {
-    draggingRef.current = true
-    startYRef.current = e.clientY
-    startValueRef.current = value
-    e.target.setPointerCapture(e.pointerId)
-  }
-  function handlePointerMove(e) {
-    if (!draggingRef.current) return
-    const deltaY = startYRef.current - e.clientY
-    const range = max - min
-    const newValue = Math.min(max, Math.max(min, startValueRef.current + (deltaY / 120) * range))
-    onChange(newValue)
-  }
-  function handlePointerUp() {
-    draggingRef.current = false
-  }
+// A small plate: the contact point shows the value. Drag up or right for more,
+// down or left for less, double-click to put it back.
+function Knob({ label, value, min, max, step, start, color, onChange, text }) {
+  const dragRef = useRef(null)
+  const range = max - min
+  const angle = ((135 + ((value - min) / range) * 270) * Math.PI) / 180
+  const ux = Math.cos(angle), uy = Math.sin(angle)
+  const fine = step || range / 100
 
-  const fraction = (value - min) / (max - min)
-  const angle = -135 + fraction * 270
+  function set(v) {
+    const rounded = step ? Math.round(v / step) * step : v
+    onChange(Math.min(max, Math.max(min, rounded)))
+  }
 
   return (
-    <div className="knob-wrap">
+    <div className="knob">
       <div
-        className="knob"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
+        className="knob-face"
+        style={{ color }}
+        role="slider"
+        tabIndex={0}
+        aria-label={label}
+        aria-valuemin={min}
+        aria-valuemax={max}
+        aria-valuenow={value}
+        aria-valuetext={text}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId)
+          dragRef.current = { x: e.clientX, y: e.clientY, value }
+        }}
+        onPointerMove={(e) => {
+          const from = dragRef.current
+          if (from) set(from.value + ((e.clientX - from.x + from.y - e.clientY) / 150) * range)
+        }}
+        onPointerUp={() => { dragRef.current = null }}
+        onPointerCancel={() => { dragRef.current = null }}
+        onDoubleClick={() => onChange(start)}
+        onKeyDown={(e) => {
+          const move = { ArrowRight: 1, ArrowUp: 1, PageUp: 10, ArrowLeft: -1, ArrowDown: -1, PageDown: -10 }[e.key]
+          if (move) { e.preventDefault(); set(value + move * fine) }
+        }}
       >
-        <div className="knob-indicator" style={{ transform: `rotate(${angle}deg)` }}></div>
+        <svg aria-hidden="true" viewBox="-42 -42 84 84">
+          <g fill="none" stroke="currentColor" strokeWidth="1.5">
+            {KNOB_RINGS.map((i) => <circle key={i} r={36 * (1 - i * 0.16)} cx={i * 0.16 * 36 * ux} cy={i * 0.16 * 36 * uy} />)}
+          </g>
+          <circle r="5" cx={36 * ux} cy={36 * uy} className="knob-dot" />
+        </svg>
       </div>
-      <div className="knob-label">{label}</div>
-      <div className="knob-value">{displayValue}</div>
+      <span className="knob-label">{label}</span>
+      <span className="knob-value">{text}</span>
     </div>
   )
 }
 
 function RecordingPicker({ onSelect, onClose }) {
   const [query, setQuery] = useState('')
-  const filtered = recordings.filter((r) => r.title.toLowerCase().includes(query.toLowerCase()))
+  const q = query.trim().toLowerCase()
+  const found = recordings.filter((r) => !q || r.title.toLowerCase().includes(q) || r.frequencyCategory.toLowerCase().includes(q) || r.location.toLowerCase().includes(q))
   return (
-    <div className="picker-overlay" onClick={onClose}>
-      <div className="picker-panel" onClick={(e) => e.stopPropagation()}>
-        <input
-          className="picker-search"
-          placeholder="Search recordings"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          autoFocus
-        />
+    <div className="picker-overlay" onClick={onClose} onKeyDown={(e) => { if (e.key === 'Escape') onClose() }}>
+      <div className="picker-panel" role="dialog" aria-label="Choose a recording" onClick={(e) => e.stopPropagation()}>
+        <div className="picker-head">
+          <input className="search-input" type="search" placeholder="Search recordings" aria-label="Search recordings" value={query} onChange={(e) => setQuery(e.target.value)} autoFocus />
+          <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><CloseIcon /></button>
+        </div>
         <div className="picker-list">
-          {filtered.map((r) => (
-            <div key={r.id} className="picker-item" onClick={() => onSelect(r)}>
-              <span className="cat-tag" style={{ color: catColors[r.frequencyCategory], borderColor: catColors[r.frequencyCategory] }}>
-                {r.frequencyCategory}
-              </span>
-              <span className="picker-item-title">{r.title}</span>
-            </div>
+          {found.map((r) => (
+            <button key={r.id} type="button" className="picker-item" onClick={() => onSelect(r)}>
+              <span>{r.title}</span>
+              <span className="picker-meta"><CategoryTag category={r.frequencyCategory} /> {r.location}</span>
+            </button>
           ))}
+          {found.length === 0 && <p className="picker-none">Nothing matches. Try an object, a city or a type, like EMF.</p>}
         </div>
       </div>
     </div>
@@ -125,11 +170,18 @@ function RecordingPicker({ onSelect, onClose }) {
 
 function Layer({ index, layer, onAssign, onRemove, onUpdate }) {
   const [pickerOpen, setPickerOpen] = useState(false)
+  const { recording, status, playing } = layer
 
-  if (!layer.recording) {
+  if (!recording) {
     return (
-      <div className="mixer-layer empty">
-        <button className="add-layer-btn" onClick={() => setPickerOpen(true)}>+</button>
+      <div className="layer empty">
+        <button type="button" className="add-layer" onClick={() => setPickerOpen(true)}>
+          <svg aria-hidden="true" width="56" height="56" viewBox="0 0 56 56">
+            <circle cx="28" cy="28" r="27" fill="none" stroke="var(--edge)" strokeWidth="1.5" />
+            <path d="M28 18V38M18 28H38" stroke="currentColor" strokeWidth="2" />
+          </svg>
+          Add a recording
+        </button>
         {pickerOpen && (
           <RecordingPicker
             onSelect={(r) => { onAssign(index, r); setPickerOpen(false) }}
@@ -140,135 +192,113 @@ function Layer({ index, layer, onAssign, onRemove, onUpdate }) {
     )
   }
 
+  const color = playing ? catColors[recording.frequencyCategory] : 'var(--dim)'
+  const note = { loading: 'Loading', failed: 'Did not load. Remove it and try again.' }[status]
+
   return (
-    <div className="mixer-layer filled">
-      <div className="mixer-layer-header">
-        <span className="cat-tag" style={{ color: catColors[layer.recording.frequencyCategory], borderColor: catColors[layer.recording.frequencyCategory] }}>
-          {layer.recording.frequencyCategory}
-        </span>
-        <span className="mixer-layer-title">{layer.recording.title}</span>
-        <button className="mixer-playbtn" onClick={() => onUpdate(index, 'playing', !layer.playing)}>
-          {layer.playing ? '❚❚' : '▶'}
-        </button>
-        <button className="mixer-removebtn" onClick={() => onRemove(index)}>✕</button>
-      </div>
-            <div className="mixer-knobs">
-        <Knob label="VOLUME" value={layer.volume} min={0} max={1} onChange={(v) => onUpdate(index, 'volume', v)} displayValue={`${Math.round(layer.volume * 100)}%`} />
-        <Knob label="REVERB" value={layer.reverb} min={0} max={1} onChange={(v) => onUpdate(index, 'reverb', v)} displayValue={`${Math.round(layer.reverb * 100)}%`} />
-        <Knob label="PHASER" value={layer.phaser} min={0} max={1} onChange={(v) => onUpdate(index, 'phaser', v)} displayValue={`${Math.round(layer.phaser * 100)}%`} />
-        <div className="knob-group">
-          <Knob label="DELAY" value={layer.delay} min={0} max={1} onChange={(v) => onUpdate(index, 'delay', v)} displayValue={`${Math.round(layer.delay * 100)}%`} />
-          <select className="delay-character" value={layer.delayCharacter} onChange={(e) => onUpdate(index, 'delayCharacter', e.target.value)}>
-            <option value="short">Short</option>
-            <option value="medium">Medium</option>
-            <option value="long">Long</option>
-          </select>
+    <div className={'layer' + (playing ? ' on' : '')}>
+      <div className="layer-head">
+        <PlayButton playing={playing} loading={status === 'loading'} label={recording.title} onClick={() => status === 'ready' && onUpdate(index, 'playing', !playing)} />
+        <div className="layer-name">
+          <h2 className={recording.title.length > 24 ? 'long' : ''} style={{ color }}>{recording.title}</h2>
+          <p>{note || `${recording.frequencyCategory}, ${recording.location.split(',')[0]}`}</p>
         </div>
-        <Knob label="DRIVE" value={layer.distortion} min={0} max={1} onChange={(v) => onUpdate(index, 'distortion', v)} displayValue={`${Math.round(layer.distortion * 100)}%`} />
-        <Knob label="TRANSPOSE" value={layer.transpose} min={-12} max={12} onChange={(v) => onUpdate(index, 'transpose', v)} displayValue={`${layer.transpose > 0 ? '+' : ''}${layer.transpose.toFixed(0)}st`} />
-        <Knob label="FILTER" value={layer.filter} min={-1} max={1} onChange={(v) => onUpdate(index, 'filter', v)} displayValue={layer.filter > -0.03 && layer.filter < 0.03 ? 'OPEN' : layer.filter > 0 ? 'HP' : 'LP'} />
+        <button type="button" className="icon-btn" aria-label={'Remove ' + recording.title} onClick={() => onRemove(index)}><CloseIcon /></button>
+      </div>
+      <div className="layer-knobs">
+        {knobs.map((k) => (
+          <div key={k.key} className="knob-cell">
+            <Knob
+              label={k.label} min={k.min} max={k.max} step={k.step} start={startSettings[k.key]}
+              value={layer[k.key]} text={k.show(layer[k.key])} color={color}
+              onChange={(v) => onUpdate(index, k.key, v)}
+            />
+            {k.key === 'delay' && (
+              <select aria-label="Delay length" value={layer.delayCharacter} onChange={(e) => onUpdate(index, 'delayCharacter', e.target.value)}>
+                <option value="short">Short</option>
+                <option value="medium">Medium</option>
+                <option value="long">Long</option>
+              </select>
+            )}
+          </div>
+        ))}
       </div>
     </div>
   )
 }
 
-const defaultLayer = () => ({ recording: null, playing: false, volume: 0.8, reverb: 0, phaser: 0, delay: 0, delayCharacter: 'medium', distortion: 0, filter: 0, transpose: 0 })
-
 export default function MixerView() {
-  const [layers, setLayers] = useState(Array.from({ length: MAX_LAYERS }, defaultLayer))
+  const [layers, setLayers] = useState(() => Array.from({ length: MAX_LAYERS }, emptyLayer))
   const [isRecording, setIsRecording] = useState(false)
   const chainsRef = useRef([])
   const masterRef = useRef(null)
-  const mediaDestRef = useRef(null)
+  const streamRef = useRef(null)
   const recorderRef = useRef(null)
-  const chunksRef = useRef([])
-  const startedRef = useRef(false)
+  const ticketsRef = useRef([])
 
-  async function ensureStarted() {
-    if (startedRef.current) return
-    await Tone.start()
-    const master = new Tone.Gain(1).toDestination()
-    const mediaDest = Tone.context.rawContext.createMediaStreamDestination()
-    master.connect(mediaDest)
-    masterRef.current = master
-    mediaDestRef.current = mediaDest
-    startedRef.current = true
-  }
+  const patch = useCallback((index, change) => {
+    setLayers((prev) => prev.map((l, i) => (i === index ? { ...l, ...change } : l)))
+  }, [])
 
-function getOrCreateChain(index) {
-  if (!chainsRef.current[index]) {
-    const player = new Tone.Player({ loop: true })
-    const volume = new Tone.Gain(0.8)
-    const phaser = new Tone.Phaser({ frequency: 0.5, octaves: 3, baseFrequency: 350, wet: 0 })
-    const delay = new Tone.FeedbackDelay({ delayTime: 0.25, feedback: 0.35, wet: 0 })
-    const reverb = new Tone.Reverb({ decay: 3, wet: 0 })
-    reverb.generate()
-    const distortion = new Tone.Distortion({ distortion: 0.8, wet: 0 })
-    const filter = new Tone.Filter({ type: 'lowpass', frequency: 20000 })
-    player.chain(volume, phaser, delay, reverb, distortion, filter)
-    filter.connect(masterRef.current)
-    chainsRef.current[index] = { player, volume, phaser, delay, reverb, distortion, filter }
+  function chainFor(index) {
+    if (!masterRef.current) {
+      const master = new Tone.Gain(1).toDestination()
+      const stream = Tone.getContext().rawContext.createMediaStreamDestination()
+      master.connect(stream)
+      masterRef.current = master
+      streamRef.current = stream
+    }
+    if (!chainsRef.current[index]) {
+      const chain = {
+        player: new Tone.Player({ loop: true, fadeIn: 0.03, fadeOut: 0.05 }),
+        volume: new Tone.Gain(startSettings.volume),
+        phaser: new Tone.Phaser({ frequency: 0.5, octaves: 3, baseFrequency: 350, wet: 0 }),
+        delay: new Tone.FeedbackDelay({ delayTime: 0.25, feedback: 0.35, wet: 0 }),
+        reverb: new Tone.Reverb({ decay: 3, wet: 0 }),
+        distortion: new Tone.Distortion({ distortion: 0.8, wet: 0 }),
+        filter: new Tone.Filter({ type: 'lowpass', frequency: 20000 }),
+      }
+      chain.player.chain(chain.volume, chain.phaser, chain.delay, chain.reverb, chain.distortion, chain.filter, masterRef.current)
+      chainsRef.current[index] = chain
+    }
+    return chainsRef.current[index]
   }
-  return chainsRef.current[index]
-}
 
   async function assignRecording(index, recording) {
-    await ensureStarted()
-    const chain = getOrCreateChain(index)
-    await chain.player.load(previewUrlFor(recording))
-    setLayers((prev) => {
-      const next = [...prev]
-      next[index] = { ...defaultLayer(), recording }
-      return next
-    })
+    const ticket = (ticketsRef.current[index] || 0) + 1
+    ticketsRef.current[index] = ticket
+    patch(index, { ...emptyLayer(), recording, status: 'loading' })
+    try {
+      await Tone.start()
+      // looping without a gap needs the whole file; the suffix keeps this copy
+      // apart from the streamed one, which browsers cache without sharing rights
+      const response = await fetch(`${previewUrlFor(recording)}?mix=${window.location.hostname}`)
+      if (!response.ok) throw new Error(`${response.status}`)
+      const sound = await Tone.getContext().rawContext.decodeAudioData(await response.arrayBuffer())
+      if (ticketsRef.current[index] !== ticket) return
+      const chain = chainFor(index)
+      chain.player.stop()
+      chain.player.buffer = new Tone.ToneAudioBuffer(sound)
+      Object.entries(startSettings).forEach(([key, value]) => applySetting(chain, key, value))
+      patch(index, { status: 'ready' })
+    } catch {
+      if (ticketsRef.current[index] === ticket) patch(index, { status: 'failed' })
+    }
   }
 
   function removeRecording(index) {
+    ticketsRef.current[index] = (ticketsRef.current[index] || 0) + 1
     chainsRef.current[index]?.player.stop()
-    setLayers((prev) => {
-      const next = [...prev]
-      next[index] = defaultLayer()
-      return next
-    })
+    patch(index, emptyLayer())
   }
 
   function updateLayer(index, key, value) {
-    setLayers((prev) => {
-      const next = [...prev]
-      next[index] = { ...next[index], [key]: value }
-      return next
-    })
+    patch(index, { [key]: value })
     const chain = chainsRef.current[index]
     if (!chain) return
-    if (key === 'playing') {
-      if (value) chain.player.start()
-      else chain.player.stop()
-    } else if (key === 'volume') {
-      chain.volume.gain.value = value
-    } else if (key === 'reverb') {
-      chain.reverb.wet.value = value
-    } else if (key === 'phaser') {
-      chain.phaser.wet.value = value
-    } else if (key === 'delay') {
-      chain.delay.wet.value = value
-    } else if (key === 'transpose') {
-      chain.player.playbackRate = Math.pow(2, value / 12)
-    } else if (key === 'distortion') {
-      chain.distortion.wet.value = value
-    } else if (key === 'filter') {
-      if (value > 0) {
-        chain.filter.type = 'highpass'
-        chain.filter.frequency.value = 20 + value * 2000
-      } else {
-        chain.filter.type = 'lowpass'
-        chain.filter.frequency.value = 20000 + value * 18000
-      }
-    } else if (key === 'delayCharacter') {
-      const presets = { short: [0.08, 0.2], medium: [0.25, 0.35], long: [0.5, 0.5] }
-      const [time, fb] = presets[value]
-      chain.delay.delayTime.value = time
-      chain.delay.feedback.value = fb
-    }
+    if (key !== 'playing') applySetting(chain, key, value)
+    else if (value) chain.player.start()
+    else chain.player.stop()
   }
 
   function stopAll() {
@@ -277,62 +307,51 @@ function getOrCreateChain(index) {
   }
 
   function toggleRecording() {
-    if (!mediaDestRef.current) return
     if (isRecording) {
       recorderRef.current.stop()
       setIsRecording(false)
-    } else {
-      chunksRef.current = []
-      const recorder = new MediaRecorder(mediaDestRef.current.stream)
-      recorder.ondataavailable = (e) => chunksRef.current.push(e.data)
-      recorder.onstop = async () => {
-        const blob = new Blob(chunksRef.current, { type: chunksRef.current[0]?.type || 'audio/webm' })
-        const arrayBuffer = await blob.arrayBuffer()
-        const audioBuffer = await Tone.context.rawContext.decodeAudioData(arrayBuffer)
-        const wavBlob = audioBufferToWav(audioBuffer)
-        const url = URL.createObjectURL(wavBlob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = `parasonic-mix-${Date.now()}.wav`
-        a.click()
-        URL.revokeObjectURL(url)
-      }
-      recorderRef.current = recorder
-      recorder.start()
-      setIsRecording(true)
+      return
     }
+    const chunks = []
+    const recorder = new MediaRecorder(streamRef.current.stream)
+    recorder.ondataavailable = (e) => chunks.push(e.data)
+    recorder.onstop = async () => {
+      const blob = new Blob(chunks, { type: chunks[0]?.type || 'audio/webm' })
+      const sound = await Tone.getContext().rawContext.decodeAudioData(await blob.arrayBuffer())
+      const url = URL.createObjectURL(audioBufferToWav(sound))
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `parasonic-mix-${Date.now()}.wav`
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    }
+    recorderRef.current = recorder
+    recorder.start()
+    setIsRecording(true)
   }
 
-  useEffect(() => {
-    return () => {
-      chainsRef.current.forEach((chain) => {
-        chain?.player.dispose()
-        chain?.volume.dispose()
-        chain?.phaser.dispose()
-        chain?.delay.dispose()
-        chain?.reverb.dispose()
-        chain?.distortion.dispose()
-        chain?.filter.dispose()
-      })
-      masterRef.current?.dispose()
-    }
+  useEffect(() => () => {
+    if (recorderRef.current?.state === 'recording') recorderRef.current.stop()
+    ticketsRef.current = ticketsRef.current.map((t) => (t || 0) + 1)
+    chainsRef.current.forEach((chain) => { if (chain) Object.values(chain).forEach((node) => node.dispose()) })
+    chainsRef.current = []
+    masterRef.current?.dispose()
+    masterRef.current = null
   }, [])
 
+  const ready = layers.some((l) => l.status === 'ready')
+
   return (
-    <div className="parasonic mixer-page">
-      <div className="mixer-toolbar">
-        <div className="mixer-toolbar-buttons">
-          <button className="mixer-toolbar-btn" onClick={stopAll}>Stop all</button>
-          <button className={'mixer-toolbar-btn record' + (isRecording ? ' active' : '')} onClick={toggleRecording}>
-            {isRecording ? '⬤ Stop & download' : '⬤ Record mix'}
-          </button>
-        </div>
+    <div className="mixer">
+      <div className="mixer-buttons">
+        <button type="button" className="pill" onClick={stopAll}>Stop all</button>
+        <button type="button" className={'pill record' + (isRecording ? ' active' : '')} disabled={!ready && !isRecording} onClick={toggleRecording}>
+          {isRecording ? 'Stop and download' : 'Record mix'}
+        </button>
       </div>
-      <div className="mixer-layers">
-        {layers.map((layer, i) => (
-          <Layer key={i} index={i} layer={layer} onAssign={assignRecording} onRemove={removeRecording} onUpdate={updateLayer} />
-        ))}
-      </div>
+      {layers.map((layer, i) => (
+        <Layer key={i} index={i} layer={layer} onAssign={assignRecording} onRemove={removeRecording} onUpdate={updateLayer} />
+      ))}
     </div>
   )
 }
