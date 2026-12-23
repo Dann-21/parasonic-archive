@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import * as Tone from 'tone'
 import { recordings } from '../data/recordings'
 import { catColors, previewUrlFor } from '../shared/archive'
+import { CEILING_DB, createDrive, createLimiter } from '../shared/dynamics'
 import { CategoryTag } from './Tags'
 import { CloseIcon, PlayButton } from './Icons'
 import './MixerView.css'
@@ -75,7 +76,8 @@ function audioBufferToWav(buffer) {
 
 function applySetting(chain, key, value) {
   if (key === 'volume') chain.volume.gain.rampTo(value, 0.03)
-  else if (key === 'reverb' || key === 'phaser' || key === 'delay' || key === 'distortion') chain[key].wet.rampTo(value, 0.03)
+  else if (key === 'reverb' || key === 'phaser' || key === 'delay') chain[key].wet.rampTo(value, 0.03)
+  else if (key === 'distortion') chain.drive.set(value)
   else if (key === 'transpose') chain.player.playbackRate = Math.pow(2, value / 12)
   else if (key === 'filter') {
     // left closes from the top (low-pass), right closes from the bottom (high-pass)
@@ -230,6 +232,7 @@ function Layer({ index, layer, onAssign, onRemove, onUpdate }) {
 export default function MixerView() {
   const [layers, setLayers] = useState(() => Array.from({ length: MAX_LAYERS }, emptyLayer))
   const [isRecording, setIsRecording] = useState(false)
+  const [limited, setLimited] = useState(true) // always on when the page opens
   const chainsRef = useRef([])
   const masterRef = useRef(null)
   const streamRef = useRef(null)
@@ -242,9 +245,11 @@ export default function MixerView() {
 
   function chainFor(index) {
     if (!masterRef.current) {
-      const master = new Tone.Gain(1).toDestination()
+      const master = createLimiter()
       const stream = Tone.getContext().rawContext.createMediaStreamDestination()
-      master.connect(stream)
+      master.set(limited)
+      master.output.toDestination()
+      master.output.connect(stream)
       masterRef.current = master
       streamRef.current = stream
     }
@@ -255,10 +260,11 @@ export default function MixerView() {
         phaser: new Tone.Phaser({ frequency: 0.5, octaves: 3, baseFrequency: 350, wet: 0 }),
         delay: new Tone.FeedbackDelay({ delayTime: 0.25, feedback: 0.35, wet: 0 }),
         reverb: new Tone.Reverb({ decay: 3, wet: 0 }),
-        distortion: new Tone.Distortion({ distortion: 0.8, wet: 0 }),
+        drive: createDrive(),
         filter: new Tone.Filter({ type: 'lowpass', frequency: 20000 }),
       }
-      chain.player.chain(chain.volume, chain.phaser, chain.delay, chain.reverb, chain.distortion, chain.filter, masterRef.current)
+      chain.player.connect(chain.drive.input)
+      chain.drive.output.chain(chain.volume, chain.phaser, chain.delay, chain.reverb, chain.filter, masterRef.current.input)
       chainsRef.current[index] = chain
     }
     return chainsRef.current[index]
@@ -279,6 +285,7 @@ export default function MixerView() {
       const chain = chainFor(index)
       chain.player.stop()
       chain.player.buffer = new Tone.ToneAudioBuffer(sound)
+      chain.drive.measure(sound)
       Object.entries(startSettings).forEach(([key, value]) => applySetting(chain, key, value))
       patch(index, { status: 'ready' })
     } catch {
@@ -299,6 +306,11 @@ export default function MixerView() {
     if (key !== 'playing') applySetting(chain, key, value)
     else if (value) chain.player.start()
     else chain.player.stop()
+  }
+
+  function toggleLimiter() {
+    masterRef.current?.set(!limited)
+    setLimited(!limited)
   }
 
   function stopAll() {
@@ -344,6 +356,13 @@ export default function MixerView() {
   return (
     <div className="mixer">
       <div className="mixer-buttons">
+        <button
+          type="button" role="switch" aria-checked={limited} aria-label="Limiter" className="pill limiter"
+          title={limited ? 'Protects speakers and ears. Switch off to push the sound to the maximum.' : 'Nothing holds the level back. Turn your speakers down first.'}
+          onClick={toggleLimiter}
+        >
+          {limited ? `Limiter on, ${CEILING_DB} dB`.replace('-', '\u2212') : 'Limiter off'}
+        </button>
         <button type="button" className="pill" onClick={stopAll}>Stop all</button>
         <button type="button" className={'pill record' + (isRecording ? ' active' : '')} disabled={!ready && !isRecording} onClick={toggleRecording}>
           {isRecording ? 'Stop and download' : 'Record mix'}

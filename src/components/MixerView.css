@@ -2,6 +2,10 @@
 .mixer-buttons { display: flex; gap: 14px; justify-content: flex-end; margin: -62px 0 22px; position: relative; z-index: 6; pointer-events: none; }
 .pill { pointer-events: auto; height: 46px; padding: 0 20px; border: 1px solid var(--edge); border-radius: 23px; font-size: 17px; }
 .pill:hover { border-color: var(--air); }
+.pill.limiter { min-width: 214px; text-align: left; }
+.pill.limiter::before { content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 10px; border: 2px solid var(--dim); border-radius: 50%; }
+.pill.limiter[aria-checked='true']::before { background: var(--signal); border-color: var(--signal); }
+.pill.limiter[aria-checked='false'] { color: var(--mute); }
 .pill.record { background: var(--signal); border-color: var(--signal); color: var(--night); font-weight: 700; }
 .pill.record:disabled { background: none; border-color: var(--line); color: var(--dim); font-weight: 400; cursor: default; }
 .pill.record.active { background: var(--air); border-color: var(--air); }
@@ -60,8 +64,9 @@
   .layer-knobs { margin-top: 20px; }
 }
 @media (max-width: 760px) {
-  .mixer-buttons { margin: 0 0 18px; justify-content: stretch; }
+  .mixer-buttons { flex-wrap: wrap; margin: 0 0 18px; justify-content: stretch; }
   .pill { flex: 1; padding: 0 12px; font-size: 16px; }
+  .pill.limiter { flex: 1 1 100%; text-align: center; }
   .layer-name h2 { font-size: 34px; }
   .layer-name h2.long { font-size: 19px; }
   .layer-head { gap: 16px; }
