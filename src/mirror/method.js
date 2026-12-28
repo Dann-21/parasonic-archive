@@ -3,26 +3,28 @@
 
 import { Decimator, Interpolator, StreamFilter, bandpass, highpass } from './dsp'
 
-export const VERSION = '1.0'
+export const VERSION = '1.1'
 export const TAPS = 8191
 
 // "fade" is in seconds of the original. A recording that starts or stops
 // suddenly would otherwise begin and end with a click that was never there.
-export const infrasound = { low: 1, high: 20, speed: 16, fade: 0.5 }
-export const ultrasound = { low: 20000, speed: 4, highRateSpeed: 8, fade: 0.01 }
+export const infrasound = { low: 1, high: 20, speed: 16, speeds: [4, 8, 16, 32], fade: 0.5 }
+export const ultrasound = { low: 20000, speed: 4, highRateSpeed: 8, speeds: [2, 4, 8, 16, 32], fade: 0.01 }
 
-// Below 80 kHz four times slower is always enough. Only a recording made above
-// 192 kHz with a sensor that reaches higher needs eight.
-export const slowdownFor = (rate, sensorHigh) => (rate > 192000 && sensorHigh > 80000 ? ultrasound.highRateSpeed : ultrasound.speed)
+// The recommended speed: files made above 192 kHz hold frequencies that would
+// still be too high to hear when played only four times slower
+export const slowdownFor = (rate) => (rate > 192000 ? ultrasound.highRateSpeed : ultrasound.speed)
 
-// 48 kHz originals are brought to 1000 Hz, 44.1 kHz ones to 918.75 Hz, and so on
-export const decimationFor = (rate) => 48 * Math.max(1, Math.round(rate / 48000))
+// How many samples are filled in, and how many are left out before that, so
+// that the result has the usual 48 or 44.1 kHz whatever the speed
+const fillFor = (speed) => Math.ceil(48 / speed)
+export const decimationFor = (rate, speed = infrasound.speed) => speed * fillFor(speed) * Math.max(1, Math.round(rate / 48000))
 
-// Raises infrasound: keep 1 to 20 Hz, then play 16 times faster
+// Raises infrasound: keep 1 to 20 Hz, then play it faster
 export function infrasoundMirror(rate, speed = infrasound.speed) {
-  const by = decimationFor(rate)
+  const by = decimationFor(rate, speed)
   const slowRate = rate / by
-  const fill = 48 / speed
+  const fill = fillFor(speed)
   const decimator = new Decimator(rate, by)
   const steps = [new StreamFilter(bandpass(infrasound.low, infrasound.high, slowRate, TAPS)), new Interpolator(fill)]
   return {
@@ -39,7 +41,7 @@ export function infrasoundMirror(rate, speed = infrasound.speed) {
   }
 }
 
-// Lowers ultrasound: remove everything below 20 kHz, then play 4 times slower
+// Lowers ultrasound: remove everything below 20 kHz, then play it slower
 export function ultrasoundMirror(rate, speed = ultrasound.speed) {
   const filter = new StreamFilter(highpass(ultrasound.low, rate, TAPS))
   const fill = Math.max(1, Math.round(48000 / (rate / speed)))

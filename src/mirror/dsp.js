@@ -218,10 +218,12 @@ export class Interpolator {
 
 // Average spectrum, in dB relative to full scale per Hz
 export class Spectrum {
-  constructor(rate, n) {
+  // "bands" are pairs of frequencies whose level is also followed over time
+  constructor(rate, n, bands = []) {
     this.rate = rate
     this.n = n
     this.fft = new FFT(n)
+    this.bands = bands.map(([a, b]) => ({ from: Math.max(1, Math.ceil((a * n) / rate)), to: Math.min(n / 2, Math.floor((b * n) / rate)), power: [], even: [] }))
     this.window = Float64Array.from({ length: n }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n))
     this.scale = 2 / (rate * this.window.reduce((s, w) => s + w * w, 0))
     this.sum = new Float64Array(n / 2 + 1)
@@ -241,6 +243,16 @@ export class Spectrum {
       for (let i = 0; i < n; i++) re[i] = all[at + i] * this.window[i]
       this.fft.run(re, im)
       for (let i = 0; i <= n / 2; i++) this.sum[i] += re[i] * re[i] + im[i] * im[i]
+      this.bands.forEach((band) => {
+        let power = 0, logs = 0
+        for (let i = band.from; i <= band.to; i++) {
+          const p = re[i] * re[i] + im[i] * im[i]
+          power += p
+          logs += Math.log10(p + 1e-30)
+        }
+        band.power.push(10 * Math.log10(power + 1e-30))
+        band.even.push((10 * logs) / Math.max(1, band.to - band.from + 1)) // every frequency counts the same
+      })
       this.count += 1
     }
     this.rest = all.slice(at)

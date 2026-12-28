@@ -1,5 +1,6 @@
 import { VERSION, TAPS } from './method'
 import { spectrumPng } from './spectrum'
+import { ZIP_LIMIT, zip } from './zip'
 
 const base = (name) => name.replace(/\.[^.]+$/, '')
 const cell = (v) => {
@@ -7,19 +8,23 @@ const cell = (v) => {
   return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s
 }
 
-export const bandsOf = (job) => job.results.filter((r) => r.blob).map((r) => r.band)
+export const madeOf = (job) => job.results.filter((r) => r.blob)
+export const bandsOf = (job) => madeOf(job).map((r) => r.band)
 
 // One row for every sound made, with all that is needed to make it again
 export function table(jobs) {
   const rows = [['original', 'original_md5', 'date', 'time', 'recorder', 'original_sample_rate_hz', 'original_bit_depth', 'original_duration_s', 'channel_used',
-    'sensor', 'sensor_lowest_hz', 'sensor_highest_hz', 'highest_trusted_hz', 'times_clipped', 'mirror', 'made_file', 'kept_from_hz', 'kept_to_hz', 'filter', 'filter_taps',
-    'speed_factor', 'octaves', 'gain_db', 'made_sample_rate_hz', 'made_duration_s', 'level_in_band_dbfs', 'more_than_steady_noise', 'program']]
+    'microphone_type', 'microphone', 'parameters_given', 'microphone_highest_hz', 'file_highest_hz', 'times_clipped', 'mirror', 'useful_content', 'share_of_energy_percent', 'followed_up_to_hz',
+    'made_file', 'kept_from_hz', 'kept_to_hz', 'filter', 'filter_taps', 'speed_factor', 'octaves', 'gain_db', 'made_sample_rate_hz', 'made_duration_s', 'level_in_band_dbfs', 'program']]
   jobs.forEach(({ source: s, sensor, results }) => results.forEach((r) => {
-    const common = [s.name, s.md5, s.date, s.time, s.recorder, s.rate, s.bits, s.seconds.toFixed(3), s.channel, sensor.name, sensor.low, sensor.high, s.reach, s.clipped, r.kind]
-    rows.push(r.blob
-      ? [...common, r.name, r.band[0], r.band[1], r.filter, TAPS, r.kind === 'infrasound' ? r.speed : 1 / r.speed, r.kind === 'infrasound' ? r.octaves : -r.octaves,
-        r.gain.toFixed(2), r.rate, r.seconds.toFixed(3), r.level.toFixed(1), r.present ? 'yes' : 'uncertain', `Parasonic Mirror ${VERSION}`]
-      : [...common, 'none', '', '', '', '', '', '', '', '', '', '', 'not recorded', `Parasonic Mirror ${VERSION}`])
+    const low = r.kind === 'infrasound'
+    const h = s.holds[r.kind]
+    rows.push([s.name, s.md5, s.date, s.time, s.recorder, s.rate, s.bits, s.seconds.toFixed(3), s.channel, sensor.label, sensor.name, sensor.parameters, sensor.high || '', s.rate / 2, s.clipped, r.kind,
+      h.present ? 'yes' : 'not found', h.share === undefined ? '' : (h.share * 100).toPrecision(3), !low && h.reach ? Math.round(h.reach) : '',
+      ...(r.blob
+        ? [r.name, r.band[0], r.band[1], r.filter, TAPS, low ? r.speed : 1 / r.speed, low ? r.octaves : -r.octaves, r.gain.toFixed(2), r.rate, r.seconds.toFixed(3), r.level.toFixed(1)]
+        : ['none', '', '', '', '', '', '', '', '', '', '']),
+      `Parasonic Mirror ${VERSION}`])
   }))
   // the mark at the start lets Excel read accents correctly
   return new Blob(['\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' })
@@ -37,32 +42,29 @@ export function download(blob, name) {
 export const pictureOf = (job) => spectrumPng({ source: job.source, sensor: job.sensor, bands: bandsOf(job) })
 export const pictureName = (job) => `${base(job.source.name)}_spectrum.png`
 
-async function* everything(jobs) {
+// Every sound made, a spectrum for each recording and the table, in one ZIP.
+// More than 4 GB does not fit in one, and is downloaded file by file instead.
+export async function downloadAll(jobs) {
+  const files = []
+  const names = new Set()
+  const put = (blob, name) => {
+    const dot = name.lastIndexOf('.')
+    let free = name
+    for (let n = 2; names.has(free); n++) free = `${name.slice(0, dot)} (${n})${name.slice(dot)}`
+    names.add(free)
+    files.push([blob, free])
+  }
   for (const job of jobs) {
-    for (const r of job.results) if (r.blob) yield [r.blob, r.name]
-    yield [await pictureOf(job), pictureName(job)]
+    madeOf(job).forEach((r) => put(r.blob, r.name))
+    put(await pictureOf(job), pictureName(job))
   }
-  yield [table(jobs), 'parasonic-mirror.csv']
-}
-
-// Chrome and Edge can write straight into a folder; other browsers download one by one
-export async function saveAll(jobs) {
-  if (!window.showDirectoryPicker) {
-    for await (const [blob, name] of everything(jobs)) {
-      download(blob, name)
-      await new Promise((r) => setTimeout(r, 400))
-    }
-    return true
+  put(table(jobs), 'parasonic-mirror.csv')
+  if (files.reduce((s, [b]) => s + b.size, 0) < ZIP_LIMIT) {
+    download(await zip(files), 'parasonic-mirror.zip')
+    return
   }
-  let folder
-  try {
-    folder = await window.showDirectoryPicker({ mode: 'readwrite' })
-  } catch {
-    return false // closed without choosing
+  for (const [blob, name] of files) {
+    download(blob, name)
+    await new Promise((r) => setTimeout(r, 500))
   }
-  for await (const [blob, name] of everything(jobs)) {
-    const file = await (await folder.getFileHandle(name, { create: true })).createWritable()
-    await blob.stream().pipeTo(file)
-  }
-  return true
 }

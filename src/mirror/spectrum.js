@@ -45,7 +45,7 @@ export function spectrumSvg({ source, sensor, bands, width, font = '' }) {
     const anchor = px > box.right - words.length * size * 0.28 ? 'end' : 'middle'
     out.push(`<path d="M${px.toFixed(1)} 49V${box.bottom}" stroke="${color}" stroke-width="2"/>`, label(anchor === 'end' ? box.right : px, py, words, color, anchor))
   }
-  mark(sensor.high, small ? `sensor ${hertz(sensor.high)}` : `sensor trusted to ${hertz(sensor.high)}`, 18, '#d9b48c')
+  if (sensor.high) mark(sensor.high, small ? `mic ${hertz(sensor.high)}` : `microphone trusted to ${hertz(sensor.high)}`, 18, '#d9b48c')
   mark(limit, small ? `file ${hertz(limit)}` : `file ends at ${hertz(limit)}`, 42, '#5c8ff0')
   out.push(label(small ? box.left : (x(20) + x(20000)) / 2, small ? 42 : box.top + 22, 'heard by people', '#a9bbd8', small ? 'start' : 'middle'))
   out.push('</svg>')
