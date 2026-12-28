@@ -4,7 +4,7 @@ import { BAR_HEIGHT, barsPath } from '../shared/bars'
 import { VERSION, infrasound, ultrasound } from '../mirror/method'
 import { hertz, spectrumSvg } from '../mirror/spectrum'
 import { aboutInfrasound, aboutUltrasound, speedAdvice, speedLabel } from '../mirror/words'
-import { bandsOf, download, downloadAll, madeOf, pictureName, pictureOf } from '../mirror/save'
+import { bandsOf, download, downloadAll, madeOf, pictureName, pictureOf, table } from '../mirror/save'
 import { CloseIcon, PlayButton } from './Icons'
 import Plate from './Plate'
 import './MirrorView.css'
@@ -161,6 +161,7 @@ function Job({ job, playing, onPlay, onRemake, onRemove }) {
           {source.channels > 1 && `, channel ${source.channel} of ${source.channels}`}
         </p>
       )}
+      {job.state === 'ready' && <p className="mirror-facts">Ready, {size(job.file.size)}. Nothing has been made yet.</p>}
       {busy && <p role="status" className="mirror-busy">{job.state === 'waiting' ? 'Waiting for its turn' : `${job.stage || 'Reading'}, ${Math.round((job.share || 0) * 100)}%`}</p>}
       {job.state === 'failed' && (
         <p className="mirror-warn">
@@ -180,7 +181,12 @@ function Job({ job, playing, onPlay, onRemake, onRemove }) {
       <div className="mirror-pair">
         {results.map((r) => <Result key={r.kind} job={job} result={r} busy={busy} playing={Boolean(r.blob) && playing === r.blob} onPlay={onPlay} onRemake={onRemake} />)}
       </div>
-      {job.state === 'done' && <button type="button" className="mirror-link" onClick={async () => download(await pictureOf(job), pictureName(job))}>Download the spectrum as a picture</button>}
+      {job.state === 'done' && (
+        <div className="mirror-links">
+          <button type="button" className="mirror-link" onClick={async () => download(await pictureOf(job), pictureName(job))}>Download the spectrum as a picture</button>
+          <button type="button" className="mirror-link" onClick={() => download(table([job]), `${job.file.name.replace(/\.[^.]+$/, '')}_table.csv`)}>Download the settings as a table</button>
+        </div>
+      )}
     </article>
   )
 }
@@ -198,6 +204,7 @@ export default function MirrorView() {
   const [packing, setPacking] = useState('')
   const workerRef = useRef(null)
   const inputRef = useRef(null)
+  const startRef = useRef(null)
 
   const kinds = kindsOf(goal)
   const current = jobs.find((j) => j.state === 'working')
@@ -206,6 +213,15 @@ export default function MirrorView() {
   const made = finished.reduce((s, j) => s + madeOf(j).length, 0)
   const left = jobs.filter((j) => j.state === 'waiting' || j.state === 'working').length
   const ready = tested !== false
+
+  // the choices as they are now; they count when "Mirror" is pressed
+  const sensor = { kind: type, label: types[type].label, name: mic.trim(), parameters: parameters.trim(), high: recognise(mic)?.high }
+  const setup = JSON.stringify([sensor, kinds, kinds.map((k) => speeds[k])])
+  const fresh = jobs.filter((j) => j.state === 'ready')
+  const outdated = finished.filter((j) => j.setup !== setup)
+  const targets = fresh.length > 0 ? fresh : outdated
+  const canStart = ready && left === 0 && targets.length > 0
+  const count = `${targets.length} ${targets.length === 1 ? 'recording' : 'recordings'}`
 
   useEffect(() => {
     const worker = new Worker(new URL('../mirror/worker.js', import.meta.url), { type: 'module' })
@@ -245,12 +261,41 @@ export default function MirrorView() {
   }
 
   function add(files) {
-    const known = recognise(mic)
-    const sensor = { kind: type, label: types[type].label, name: mic.trim(), parameters: parameters.trim(), high: known?.high }
-    const chosen = [...files].map((file) => ({ id: crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`, file, sensor, wanted: kinds, speeds, state: 'waiting', results: [] }))
+    const chosen = [...files].map((file) => ({ id: crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`, file, sensor, state: 'ready', results: [] }))
     setPacking('')
     setJobs((all) => [...all, ...chosen])
   }
+
+  function start() {
+    if (!canStart) return
+    const ids = new Set(targets.map((j) => j.id))
+    setPlaying(null)
+    setPacking('')
+    setJobs((all) => all.map((j) => {
+      if (!ids.has(j.id)) return j
+      // what was measured stays true, unless it is now said to be a geophone or no longer one
+      const same = (j.sensor.kind === 'geophone') === (sensor.kind === 'geophone')
+      return { ...j, state: 'waiting', sensor, wanted: kinds, speeds, setup, force: false, results: [], source: same ? j.source : undefined }
+    }))
+  }
+
+  // Enter starts from anywhere on the page, except on a control that uses it
+  const startNow = useRef(start)
+  useEffect(() => { startNow.current = start })
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== 'Enter' || e.repeat || e.target.closest?.('button, a, select, textarea')) return
+      e.preventDefault()
+      startNow.current()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  // after files are added, the button is ready under the Enter key
+  useEffect(() => {
+    if (fresh.length > 0) startRef.current?.focus({ preventScroll: true })
+  }, [fresh.length])
 
   async function saveAll() {
     setPacking('Packing the ZIP')
@@ -315,31 +360,43 @@ export default function MirrorView() {
           </div>
         </div>
 
-        <div
-          className={'mirror-drop' + (over ? ' over' : '')}
-          onDragOver={(e) => { e.preventDefault(); setOver(true) }}
-          onDragLeave={() => setOver(false)}
-          onDrop={(e) => { e.preventDefault(); setOver(false); if (ready) add(e.dataTransfer.files) }}
-        >
-          <Plate angle={goal === 'infrasound' ? Math.PI / 2 : -Math.PI / 2} sounding={Boolean(current) || over} volume={1} color={goal === 'infrasound' ? 'var(--blue)' : 'var(--air)'} />
-          <button type="button" disabled={!ready} onClick={() => inputRef.current.click()}>
-            <span>
-              {jobs.length ? 'Drop more WAV files' : 'Drop your WAV files here'}<br />or choose them
-              <small>{kinds.join(' + ')}</small>
-            </span>
+        <div className="mirror-side">
+          <div
+            className={'mirror-drop' + (over ? ' over' : '')}
+            onDragOver={(e) => { e.preventDefault(); setOver(true) }}
+            onDragLeave={() => setOver(false)}
+            onDrop={(e) => { e.preventDefault(); setOver(false); if (ready) add(e.dataTransfer.files) }}
+          >
+            <Plate angle={goal === 'infrasound' ? Math.PI / 2 : -Math.PI / 2} sounding={Boolean(current) || over} volume={1} color={goal === 'infrasound' ? 'var(--blue)' : 'var(--air)'} />
+            <button type="button" disabled={!ready} onClick={() => inputRef.current.click()}>
+              <span>
+                {jobs.length ? 'Drop more WAV files' : 'Drop your WAV files here'}<br />or choose them
+                <small>{kinds.join(' + ')}</small>
+              </span>
+            </button>
+            <input ref={inputRef} type="file" accept=".wav,.WAV,audio/wav" multiple hidden onChange={(e) => { add(e.target.files); e.target.value = '' }} />
+          </div>
+          <button ref={startRef} type="button" className="mirror-start" disabled={!canStart} onClick={start}>
+            {left > 0 ? 'Working' : fresh.length > 0 ? `Mirror ${count}` : outdated.length > 0 ? `Mirror ${count} again` : 'Mirror'}
+            {canStart && <span>to {kinds.join(' and ')}</span>}
           </button>
-          <input ref={inputRef} type="file" accept=".wav,.WAV,audio/wav" multiple hidden onChange={(e) => { add(e.target.files); e.target.value = '' }} />
+          <p className="mirror-hint">
+            {left > 0 ? 'One recording at a time.'
+              : fresh.length > 0 ? 'Check your choices, then press the button or Enter.'
+                : outdated.length > 0 ? 'You changed your choices. Press the button or Enter to use them.'
+                  : finished.length > 0 ? 'Done. Add more files, or change a choice to mirror them again.' : 'Add your files first.'}
+          </p>
         </div>
       </div>
 
       {tested === false && <p className="mirror-warn" role="alert">The test with known tones failed in this browser, so nothing will be made. Try a recent version of Chrome, Edge, Firefox or Safari.</p>}
 
-      {jobs.length > 0 && (
+      {jobs.length > fresh.length && (
         <div className="mirror-all">
           <p role="status">
-            {left > 0 ? `${jobs.length - left} of ${jobs.length} recordings done` : `${jobs.length} ${jobs.length === 1 ? 'recording' : 'recordings'}, ${made} ${made === 1 ? 'sound' : 'sounds'} made`}
+            {left > 0 ? `${jobs.length - left - fresh.length} of ${jobs.length - fresh.length} recordings done` : `${jobs.length - fresh.length} ${jobs.length - fresh.length === 1 ? 'recording' : 'recordings'}, ${made} ${made === 1 ? 'sound' : 'sounds'} made`}
           </p>
-          <button type="button" className="mirror-download" disabled={made === 0 || left > 0 || packing === 'Packing the ZIP'} onClick={saveAll}><DownloadIcon /> Download all <span>one ZIP</span></button>
+          <button type="button" className="mirror-download" disabled={made === 0 || left > 0 || packing === 'Packing the ZIP'} onClick={saveAll}><DownloadIcon /> {made === 1 ? 'Download' : 'Download all'} <span>{made === 1 ? 'WAV' : 'one ZIP'}</span></button>
           <button type="button" className="mirror-plain" onClick={() => inputRef.current.click()}>Add more files</button>
           <span role="status">{packing}</span>
         </div>

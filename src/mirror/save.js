@@ -42,9 +42,15 @@ export function download(blob, name) {
 export const pictureOf = (job) => spectrumPng({ source: job.source, sensor: job.sensor, bands: bandsOf(job) })
 export const pictureName = (job) => `${base(job.source.name)}_spectrum.png`
 
-// Every sound made, a spectrum for each recording and the table, in one ZIP.
+// A single sound is downloaded as it is. With more, every sound, a spectrum
+// for each recording and the table go into one ZIP.
 // More than 4 GB does not fit in one, and is downloaded file by file instead.
 export async function downloadAll(jobs) {
+  const sounds = jobs.flatMap(madeOf)
+  if (sounds.length === 1) {
+    download(sounds[0].blob, sounds[0].name)
+    return
+  }
   const files = []
   const names = new Set()
   const put = (blob, name) => {
