@@ -55,13 +55,18 @@ button { padding: 0; border: 0; background: none; color: inherit; font: inherit;
   :root { --head: 64px; --bar: 74px; }
   .site-head { padding: 0 16px; }
   .wordmark { font-size: 36px; }
-  .site-head nav { gap: 15px; font-size: 16px; }
+  .site-head nav { gap: 16px; font-size: 16px; }
   .site-head nav a { padding: 12px 0; }
   .page-wait { padding: 40px 16px; }
 }
-@media (max-width: 360px) {
-  .wordmark { font-size: 30px; }
+@media (max-width: 460px) {
+  .site-head { padding: 0 12px; }
+  .wordmark { font-size: 28px; }
   .site-head nav { gap: 11px; font-size: 15px; }
+}
+@media (max-width: 370px) {
+  .wordmark { font-size: 24px; }
+  .site-head nav { gap: 8px; font-size: 14px; }
 }
 @media (max-height: 500px) and (min-width: 761px) {
   :root { --head: 60px; --bar: 70px; }

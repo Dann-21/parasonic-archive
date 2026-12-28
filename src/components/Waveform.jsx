@@ -1,17 +1,13 @@
 import { useMemo } from 'react'
 import waves from '../data/waves.json'
+import { BAR_HEIGHT as HEIGHT, barsPath } from '../shared/bars'
 
 const LEVELS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
-const HEIGHT = 40
 
 function pathFor(id) {
   const wave = waves[id]
   if (!wave) return { path: `M0 ${HEIGHT / 2 - 0.5}H160V${HEIGHT / 2 + 0.5}H0Z`, seconds: 0 }
-  const path = [...wave[1]].map((c, i) => {
-    const h = 1.5 + (LEVELS.indexOf(c) / 63) * (HEIGHT - 2)
-    return `M${i + 0.2} ${((HEIGHT - h) / 2).toFixed(1)}h.6v${h.toFixed(1)}h-.6z`
-  }).join('')
-  return { path, seconds: wave[0] }
+  return { path: barsPath([...wave[1]].map((c) => LEVELS.indexOf(c) / 63)), seconds: wave[0] }
 }
 
 function clock(seconds) {

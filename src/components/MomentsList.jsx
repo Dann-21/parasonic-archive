@@ -5,6 +5,7 @@ import { usePlayer } from '../shared/usePlayer'
 import Waveform from './Waveform'
 import { PlayButton } from './Icons'
 import { CategoryTag, ElementTags } from './Tags'
+import Reach from './Reach'
 
 const byId = new Map(recordings.map((r) => [r.id, r]))
 
@@ -19,6 +20,7 @@ const Moment = memo(function Moment({ recording: r, faded, flash, playing, loadi
       <div className="rec-body">
         <h2 className="rec-title">{r.title}</h2>
         <div className="rec-meta"><CategoryTag category={r.frequencyCategory} /> {r.micMethod}, {r.location}, {r.date}</div>
+        {r.sensor && <Reach recording={r} />}
         <div className={'mist' + (opened ? ' lifted' : '')}>
           {opened && <Waveform recording={r} progress={progress} onSeek={onSeek} />}
         </div>

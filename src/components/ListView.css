@@ -126,3 +126,17 @@
 @media (prefers-reduced-motion: reduce) {
   .mist.lifted::after, .mist .waveform, .play-btn.loading { animation-duration: 0.01s; animation-iteration-count: 1; }
 }
+
+/* how far the microphone reaches, on the ultrasonic recordings */
+.reach { max-width: 620px; margin: 16px 0 6px; }
+.reach-line { position: relative; height: 16px; border-bottom: 1px solid var(--edge); }
+.reach-line i { position: absolute; }
+.reach-heard { top: 0; bottom: 0; background: var(--line); }
+.reach-mic { bottom: 5px; height: 4px; background: var(--air); }
+.reach-top { top: -3px; bottom: -1px; width: 3px; margin-left: -1px; background: var(--signal); }
+.reach-scale { position: relative; height: 24px; font-size: 14px; color: var(--mute); }
+.reach-scale span { position: absolute; top: 2px; transform: translateX(-50%); white-space: nowrap; }
+.reach figcaption { font-size: 16px; }
+@media (max-width: 760px) {
+  .reach-scale span:nth-child(2) { display: none; }
+}

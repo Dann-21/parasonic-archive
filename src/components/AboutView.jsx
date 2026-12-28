@@ -89,8 +89,10 @@ export default function AboutView() {
           geophone recordings are paired with a second, infrasonic version: the same take, transposed up
           two octaves and filtered to isolate the register that sits under 20Hz. 
           These frequencies are usually felt, in the chest or through the floor, rather than heard outright. 
-          Lastly, microphones with ultrasonic capabilities, soldered around Primo EM258 capsules, 
+          Lastly, several microphones with ultrasonic capabilities, among them ones soldered around Primo EM258 capsules, 
           extend listening in the opposite direction, into frequencies above the audible range.
+          Each of them reaches a different height, so every ultrasonic recording names its microphone 
+          and shows on a spectrum the highest frequency it can be trusted to hold.
           If infrasonic frequencies are usually geological or meteorological in origin, 
           ultrasonic frequencies are usually biological: whales, insects, birds, plants, all communicate in these registers. 
           A combination of both can bring closer to a holistic approach to sound. 
@@ -151,4 +153,4 @@ export default function AboutView() {
       </section>
     </div>
   )
-}
+}
