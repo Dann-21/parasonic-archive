@@ -14,3 +14,12 @@ export const sensors = [
 
 export const recognise = (name) => sensors.find((s) => s.match?.test(name))
 export const sensorById = (id) => sensors.find((s) => s.id === id)
+
+// What the person stated about the equipment, and "unspecified" for the rest.
+// Nothing is filled in for them, not even a recorder named inside the file.
+export const stated = (value) => value || 'unspecified'
+export const equipment = (e) => [
+  e.name ? `${e.label}: ${e.name}` : `${e.label}, model unspecified`,
+  `recorder: ${stated(e.recorder)}`,
+  `parameters: ${stated(e.parameters)}`,
+].join('; ')

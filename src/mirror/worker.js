@@ -4,7 +4,8 @@
 import { Decimator, Spectrum, toDb } from './dsp'
 import { judge, ultrasonicBands } from './judge'
 import { Md5 } from './md5'
-import { TAPS, VERSION, decimationFor, infrasound, infrasoundMirror, selfTest, slowdownFor, ultrasound, ultrasoundMirror } from './method'
+import { TAPS, VERSION, decimationFor, infrasound, infrasoundMirror, selfTest, ultrasound, ultrasoundMirror } from './method'
+import { equipment } from '../shared/sensors'
 import { NotWav, decode, encode, header, readHeader } from './wav'
 
 const PIECE = 2 ** 18 // samples read at a time
@@ -140,9 +141,10 @@ async function look(file, info, kind, say) {
   }
 }
 
-// "known" is what an earlier look at the same file found, "force" makes a
-// sound even where nothing useful was found
-async function run({ file, wanted, speeds, sensor, known, force }) {
+// "wanted" lists the versions to make, each with its kind and speed; "force"
+// makes one even where nothing useful was found. "known" is what an earlier
+// look at the same file found.
+async function run({ file, wanted, sensor, known }) {
   const say = (stage, share) => postMessage({ type: 'progress', stage, share })
   const info = await readHeader(file)
   say('Reading', 0)
@@ -151,14 +153,13 @@ async function run({ file, wanted, speeds, sensor, known, force }) {
 
   const base = file.name.replace(/\.[^.]+$/, '')
   const software = `Parasonic Mirror ${VERSION}`
-  for (const kind of wanted) {
+  for (const { kind, speed, force } of wanted) {
     const holds = source.holds[kind]
     if (!holds.present && !(force && holds.reason !== 'geophone' && holds.reason !== 'rate')) {
-      postMessage({ type: 'result', kind })
+      postMessage({ type: 'result', kind, speed })
       continue
     }
     const low = kind === 'infrasound'
-    const speed = speeds[kind] || (low ? infrasound.speed : slowdownFor(info.rate))
     const mirror = low ? infrasoundMirror(info.rate, speed) : ultrasoundMirror(info.rate, speed)
     const stage = low ? 'Raising the infrasound' : 'Lowering the ultrasound'
     const made = await convert(file, info, source.channel - 1, mirror, (low ? infrasound : ultrasound).fade, (s) => say(stage, s))
@@ -166,7 +167,7 @@ async function run({ file, wanted, speeds, sensor, known, force }) {
     const octaves = Math.log2(speed)
     const change = `${speed} times ${low ? 'faster' : 'slower'}, ${octaves} ${octaves === 1 ? 'octave' : 'octaves'} ${low ? 'up' : 'down'}`
     const filter = low ? `linear-phase band-pass ${band[0]}-${band[1]} Hz` : `linear-phase high-pass ${band[0]} Hz`
-    const note = `Made from ${file.name} (MD5 ${source.md5}), channel ${source.channel}. ${[sensor.label, sensor.name, sensor.parameters].filter(Boolean).join(', ')}. ${filter}, ${TAPS} taps. ${change}. Gain ${made.gain.toFixed(1)} dB.`
+    const note = `Made from ${file.name} (MD5 ${source.md5}), channel ${source.channel}. ${equipment(sensor)}. ${filter}, ${TAPS} taps. ${change}. Gain ${made.gain.toFixed(1)} dB.`
     const bytes = made.frames * 3
     postMessage({
       type: 'result', kind, name: `${base}_${low ? 'INF' : 'ULT'}_${speed}x.wav`,

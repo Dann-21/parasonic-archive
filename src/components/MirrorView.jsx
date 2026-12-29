@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { recognise } from '../shared/sensors'
+import { equipment, recognise } from '../shared/sensors'
 import { BAR_HEIGHT, barsPath } from '../shared/bars'
 import { VERSION, infrasound, ultrasound } from '../mirror/method'
 import { hertz, spectrumSvg } from '../mirror/spectrum'
@@ -20,6 +20,8 @@ const types = {
 }
 const goals = { infrasound: 'Infrasound', ultrasound: 'Ultrasound', both: 'Both' }
 const methods = { infrasound, ultrasound }
+const sameSensor = (a, b) => ['kind', 'name', 'recorder', 'parameters'].every((k) => a[k] === b[k])
+const sameFile = (a, b) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified
 const kindsOf = (goal) => (goal === 'both' ? ['infrasound', 'ultrasound'] : [goal])
 
 const clock = (s) => (s < 10 ? `${s.toFixed(1)} seconds` : s < 60 ? `${Math.round(s)} seconds` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`)
@@ -114,41 +116,75 @@ function Holds({ title, about }) {
   )
 }
 
-function Result({ job, result: r, busy, playing, onPlay, onRemake }) {
+// One version of the recording, at one speed
+function Take({ take: r, playing, onPlay, onDrop }) {
   const low = r.kind === 'infrasound'
-  const name = low ? 'infrasound' : 'ultrasound'
-  if (!r.blob) {
+  const title = `${r.speed} times ${low ? 'faster' : 'slower'}`
+  return (
+    <li className="mirror-take">
+      <h4>{title}</h4>
+      <p>{clock(r.seconds)} long. {low ? `10 Hz is heard at ${hertz(10 * r.speed)}.` : `${hertz(20000)} is heard at ${hertz(20000 / r.speed)}.`}</p>
+      <Player result={r} playing={playing} onPlay={onPlay} />
+      <div className="mirror-actions">
+        <button type="button" className="mirror-plain" onClick={() => download(r.blob, r.name)}><DownloadIcon /> Download <span>WAV, {size(r.blob.size)}</span></button>
+        <button type="button" className="mirror-link" aria-label={`Remove the version ${title}`} onClick={() => onDrop(r)}>Remove</button>
+      </div>
+    </li>
+  )
+}
+
+// All the versions of one kind, the first one made on top
+function Series({ job, kind, busy, playing, onPlay, onMake, onDrop }) {
+  const low = kind === 'infrasound'
+  const takes = madeOf(job).filter((r) => r.kind === kind)
+  const none = job.results.find((r) => r.kind === kind && !r.blob)
+  if (takes.length === 0) {
+    if (!none) return null
     const steady = low || job.source.holds.ultrasound.reason === 'steady'
     return (
       <div className="mirror-result none">
-        <h3>No {name} to mirror</h3>
-        <p>Nothing was made, because this recording holds no useful {name}.</p>
-        {steady && <button type="button" className="mirror-link" disabled={busy} onClick={() => onRemake(job.id, r.kind, null, true)}>I know there is some. Make it anyway</button>}
+        <h3>No {kind} to mirror</h3>
+        <p>Nothing was made, because this recording holds no useful {kind}.</p>
+        {steady && <button type="button" className="mirror-link" disabled={busy} onClick={() => onMake(job.id, kind, none.speed)}>I know there is some. Make it anyway</button>}
       </div>
     )
   }
+  const others = methods[kind].speeds.filter((s) => !takes.some((r) => r.speed === s))
   return (
     <div className="mirror-result">
-      <h3>{low ? 'Infrasound, raised' : 'Ultrasound, lowered'}</h3>
-      <Player result={r} playing={playing} onPlay={onPlay} />
-      <p>{r.speed} times {low ? 'faster' : 'slower'}, {clock(r.seconds)} long. {low ? `10 Hz is heard at ${hertz(10 * r.speed)}.` : `${hertz(20000)} is heard at ${hertz(20000 / r.speed)}.`}</p>
+      <h3>{low ? 'Infrasound, raised' : 'Ultrasound, lowered'}{takes.length > 1 && <span>{takes.length} versions</span>}</h3>
       {low && ['directional', 'condenser', 'omni'].includes(job.sensor.kind) && <p className="mirror-warn">In the open air, much of this can be wind pressing on the microphone.</p>}
-      <div className="mirror-actions">
-        <button type="button" className="mirror-download" onClick={() => download(r.blob, r.name)}><DownloadIcon /> Download <span>WAV, {size(r.blob.size)}</span></button>
-        <label>
-          <span>Speed</span>
-          <select value={r.speed} disabled={busy} onChange={(e) => onRemake(job.id, r.kind, Number(e.target.value), true)}>
-            {methods[r.kind].speeds.map((s) => <option key={s} value={s}>{s} times {low ? 'faster' : 'slower'}</option>)}
-          </select>
-        </label>
-      </div>
+      <ol className="mirror-takes">
+        {takes.map((r) => <Take key={r.speed} take={r} playing={playing === r.blob} onPlay={onPlay} onDrop={(t) => onDrop(job.id, t)} />)}
+      </ol>
+      {others.length > 0 && (
+        <div className="mirror-others" role="group" aria-label={`Add another speed of the ${kind}`}>
+          <span>Add another speed</span>
+          {others.map((s) => <button key={s} type="button" disabled={busy} aria-label={`Add ${s} times ${low ? 'faster' : 'slower'}`} onClick={() => onMake(job.id, kind, s)}>{s}×</button>)}
+        </div>
+      )}
     </div>
   )
 }
 
-function Job({ job, playing, onPlay, onRemake, onRemove }) {
+function Job({ job, chosen, playing, onPlay, onMake, onDrop, onRelabel, onRemove }) {
+  const [packing, setPacking] = useState('')
   const { source, results, sensor } = job
   const busy = job.state === 'waiting' || job.state === 'working'
+  const takes = madeOf(job)
+  const base = job.file.name.replace(/\.[^.]+$/, '')
+  const progress = busy && <p role="status" className="mirror-busy">{job.state === 'waiting' ? 'Waiting for its turn' : `${job.stage || 'Reading'}, ${Math.round((job.share || 0) * 100)}%`}</p>
+
+  async function saveThese() {
+    setPacking('Packing the ZIP')
+    try {
+      await downloadAll([job], `${base}_mirror.zip`)
+      setPacking('')
+    } catch {
+      setPacking('The ZIP could not be made. Download the versions one by one instead.')
+    }
+  }
+
   return (
     <article className="mirror-job">
       <div className="mirror-job-head">
@@ -157,13 +193,17 @@ function Job({ job, playing, onPlay, onRemake, onRemove }) {
       </div>
       {source && (
         <p className="mirror-facts">
-          {[[sensor.label, sensor.name].filter(Boolean).join(': '), sensor.parameters, source.recorder, `${source.rate / 1000} kHz, ${source.bits}-bit`, clock(source.seconds), source.date].filter(Boolean).join(', ')}
+          {equipment(sensor)}<br />
+          The file: {[`${source.rate / 1000} kHz, ${source.bits}-bit`, clock(source.seconds), source.date].filter(Boolean).join(', ')}
           {source.channels > 1 && `, channel ${source.channel} of ${source.channels}`}
         </p>
       )}
+      {job.state === 'done' && !sameSensor(sensor, chosen) && (
+        <button type="button" className="mirror-link" onClick={() => onRelabel(job.id)}>Not right? Change it to: {equipment(chosen)}</button>
+      )}
       {job.state === 'ready' && <p className="mirror-facts">Ready, {size(job.file.size)}. Nothing has been made yet.</p>}
-      {busy && <p role="status" className="mirror-busy">{job.state === 'waiting' ? 'Waiting for its turn' : `${job.stage || 'Reading'}, ${Math.round((job.share || 0) * 100)}%`}</p>}
-      {job.state === 'failed' && (
+      {results.length === 0 && progress}
+      {(job.state === 'failed' || job.broken) && (
         <p className="mirror-warn">
           {job.wav ? 'This file could not be read to the end. Copy it again from the recorder and try once more.' : 'This is not a WAV file this page can read. MP3 and similar formats remove most ultrasound, so use the original from the recorder.'}
         </p>
@@ -179,12 +219,15 @@ function Job({ job, playing, onPlay, onRemake, onRemove }) {
         </>
       )}
       <div className="mirror-pair">
-        {results.map((r) => <Result key={r.kind} job={job} result={r} busy={busy} playing={Boolean(r.blob) && playing === r.blob} onPlay={onPlay} onRemake={onRemake} />)}
+        {['infrasound', 'ultrasound'].map((kind) => <Series key={kind} job={job} kind={kind} busy={busy} playing={playing} onPlay={onPlay} onMake={onMake} onDrop={onDrop} />)}
       </div>
+      {results.length > 0 && progress}
       {job.state === 'done' && (
         <div className="mirror-links">
+          {takes.length > 1 && <button type="button" className="mirror-plain" disabled={packing === 'Packing the ZIP'} onClick={saveThese}>Download these {takes.length} versions, one ZIP</button>}
           <button type="button" className="mirror-link" onClick={async () => download(await pictureOf(job), pictureName(job))}>Download the spectrum as a picture</button>
-          <button type="button" className="mirror-link" onClick={() => download(table([job]), `${job.file.name.replace(/\.[^.]+$/, '')}_table.csv`)}>Download the settings as a table</button>
+          <button type="button" className="mirror-link" onClick={() => download(table([job]), `${base}_table.csv`)}>Download the settings as a table</button>
+          <span role="status">{packing}</span>
         </div>
       )}
     </article>
@@ -194,6 +237,7 @@ function Job({ job, playing, onPlay, onRemake, onRemove }) {
 export default function MirrorView() {
   const [type, setType] = useState('omni')
   const [mic, setMic] = useState('')
+  const [recorder, setRecorder] = useState('')
   const [parameters, setParameters] = useState('')
   const [goal, setGoal] = useState('ultrasound')
   const [speeds, setSpeeds] = useState({ infrasound: infrasound.speed, ultrasound: ultrasound.speed })
@@ -215,11 +259,16 @@ export default function MirrorView() {
   const ready = tested !== false
 
   // the choices as they are now; they count when "Mirror" is pressed
-  const sensor = { kind: type, label: types[type].label, name: mic.trim(), parameters: parameters.trim(), high: recognise(mic)?.high }
-  const setup = JSON.stringify([sensor, kinds, kinds.map((k) => speeds[k])])
+  const sensor = { kind: type, label: types[type].label, name: mic.trim(), recorder: recorder.trim(), parameters: parameters.trim(), high: recognise(mic)?.high }
+  // the versions a recording doesn't have yet
+  const missing = (job) => kinds
+    .filter((kind) => !(job.sensor.kind === 'geophone' && kind === 'ultrasound'))
+    .filter((kind) => !job.results.some((r) => r.kind === kind && (!r.blob || r.speed === speeds[kind])))
+    .map((kind) => ({ kind, speed: speeds[kind], force: job.results.some((r) => r.kind === kind) }))
   const fresh = jobs.filter((j) => j.state === 'ready')
-  const outdated = finished.filter((j) => j.setup !== setup)
-  const targets = fresh.length > 0 ? fresh : outdated
+  const extendable = finished.filter((j) => missing(j).length > 0)
+  const again = extendable.filter((j) => j.again)
+  const targets = fresh.length + again.length > 0 ? [...fresh, ...again] : extendable
   const canStart = ready && left === 0 && targets.length > 0
   const count = `${targets.length} ${targets.length === 1 ? 'recording' : 'recordings'}`
 
@@ -231,9 +280,9 @@ export default function MirrorView() {
       if (data.type === 'tested') setTested(data.passed)
       else if (data.type === 'progress') change((j) => ({ ...j, stage: data.stage, share: data.share }))
       else if (data.type === 'source') change((j) => ({ ...j, source: data.source }))
-      else if (data.type === 'result') change((j) => ({ ...j, results: j.results.some((r) => r.kind === data.kind) ? j.results.map((r) => (r.kind === data.kind ? data : r)) : [...j.results, data] }))
-      else if (data.type === 'done') change((j) => ({ ...j, state: 'done' }))
-      else if (data.type === 'failed') change((j) => ({ ...j, state: 'failed', wav: data.wav }))
+      else if (data.type === 'result') change((j) => ({ ...j, results: [...j.results.filter((r) => r.kind !== data.kind || (r.blob && r.speed !== data.speed)), data] }))
+      else if (data.type === 'done') change((j) => ({ ...j, state: 'done', broken: false }))
+      else if (data.type === 'failed') change((j) => ({ ...j, ...(madeOf(j).length > 0 ? { state: 'done', broken: true } : { state: 'failed' }), wav: data.wav }))
     }
     worker.onerror = () => { setTested(false); change((j) => ({ ...j, state: 'failed', wav: true })) }
     worker.postMessage({ type: 'test' })
@@ -244,14 +293,15 @@ export default function MirrorView() {
   useEffect(() => {
     if (!next || tested !== true) return
     setJobs((all) => all.map((j) => (j.id === next.id ? { ...j, state: 'working', stage: '', share: 0 } : j)))
-    workerRef.current.postMessage({ type: 'run', file: next.file, wanted: next.wanted, speeds: next.speeds, sensor: next.sensor, known: next.source, force: next.force })
+    workerRef.current.postMessage({ type: 'run', file: next.file, wanted: next.wanted, sensor: next.sensor, known: next.source })
   }, [next, tested])
 
   const play = useCallback((blob) => setPlaying(blob), [])
   const remove = useCallback((id) => setJobs((all) => all.filter((j) => j.id !== id)), [])
-  const remake = useCallback((id, kind, speed, force) => {
-    setPlaying(null)
-    setJobs((all) => all.map((j) => (j.id === id ? { ...j, state: 'waiting', wanted: [kind], force, speeds: speed ? { ...j.speeds, [kind]: speed } : j.speeds } : j)))
+  const make = useCallback((id, kind, speed) => setJobs((all) => all.map((j) => (j.id === id ? { ...j, state: 'waiting', wanted: [{ kind, speed, force: true }] } : j))), [])
+  const drop = useCallback((id, take) => {
+    setPlaying((blob) => (blob === take.blob ? null : blob))
+    setJobs((all) => all.map((j) => (j.id === id ? { ...j, results: j.results.filter((r) => r !== take) } : j)))
   }, [])
 
   function chooseType(id) {
@@ -261,21 +311,42 @@ export default function MirrorView() {
   }
 
   function add(files) {
-    const chosen = [...files].map((file) => ({ id: crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`, file, sensor, state: 'ready', results: [] }))
+    const chosen = [...files]
     setPacking('')
-    setJobs((all) => [...all, ...chosen])
+    // a recording that is already here stays one entry, and new versions go under it
+    setJobs((all) => chosen.reduce((list, file) => {
+      if (!list.some((j) => sameFile(j.file, file))) return [...list, { id: crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`, file, sensor, state: 'ready', results: [] }]
+      return list.map((j) => (!sameFile(j.file, file) ? j : j.state === 'failed' ? { ...j, file, sensor, state: 'ready' } : { ...j, again: true }))
+    }, all))
+  }
+
+  // the equipment is written inside every file, so all versions are made again
+  function relabel(id) {
+    const deaf = sensor.kind === 'geophone'
+    setPlaying(null)
+    setJobs((all) => all.map((j) => {
+      if (j.id !== id) return j
+      const wanted = j.results
+        .filter((r) => r.kind === 'infrasound' || (!deaf && r.blob))
+        .map((r) => ({ kind: r.kind, speed: r.speed, force: Boolean(r.blob) }))
+      return {
+        ...j, state: 'waiting', sensor, results: [],
+        wanted: wanted.length > 0 ? wanted : [{ kind: deaf ? 'infrasound' : 'ultrasound', speed: speeds[deaf ? 'infrasound' : 'ultrasound'] }],
+        // what was measured stays true, unless it is now a geophone or no longer one
+        source: (j.sensor.kind === 'geophone') === deaf ? j.source : undefined,
+      }
+    }))
   }
 
   function start() {
     if (!canStart) return
     const ids = new Set(targets.map((j) => j.id))
-    setPlaying(null)
     setPacking('')
+    // a new recording takes the microphone chosen now; one that was done keeps its own
     setJobs((all) => all.map((j) => {
-      if (!ids.has(j.id)) return j
-      // what was measured stays true, unless it is now said to be a geophone or no longer one
-      const same = (j.sensor.kind === 'geophone') === (sensor.kind === 'geophone')
-      return { ...j, state: 'waiting', sensor, wanted: kinds, speeds, setup, force: false, results: [], source: same ? j.source : undefined }
+      if (!ids.has(j.id)) return { ...j, again: false }
+      if (j.state === 'ready') return { ...j, state: 'waiting', sensor, wanted: kinds.map((kind) => ({ kind, speed: speeds[kind] })) }
+      return { ...j, state: 'waiting', again: false, wanted: missing(j) }
     }))
   }
 
@@ -329,6 +400,10 @@ export default function MirrorView() {
               <input type="text" value={mic} placeholder="Maker and model" onChange={(e) => setMic(e.target.value)} />
             </label>
             <label>
+              <span>Recorder used <em>(optional)</em></span>
+              <input type="text" value={recorder} placeholder="Maker and model" onChange={(e) => setRecorder(e.target.value)} />
+            </label>
+            <label>
               <span>Parameters of recording <em>(optional)</em></span>
               <input type="text" value={parameters} placeholder="48 kHz, 16-bit" onChange={(e) => setParameters(e.target.value)} />
             </label>
@@ -377,14 +452,14 @@ export default function MirrorView() {
             <input ref={inputRef} type="file" accept=".wav,.WAV,audio/wav" multiple hidden onChange={(e) => { add(e.target.files); e.target.value = '' }} />
           </div>
           <button ref={startRef} type="button" className="mirror-start" disabled={!canStart} onClick={start}>
-            {left > 0 ? 'Working' : fresh.length > 0 ? `Mirror ${count}` : outdated.length > 0 ? `Mirror ${count} again` : 'Mirror'}
-            {canStart && <span>to {kinds.join(' and ')}</span>}
+            {left > 0 ? 'Working' : targets.length === 0 ? 'Mirror' : fresh.length > 0 ? `Mirror ${count}` : `Mirror ${count} again`}
+            {canStart && <span>to {kinds.map((k) => `${k} ${speeds[k]}×`).join(' and ')}</span>}
           </button>
           <p className="mirror-hint">
             {left > 0 ? 'One recording at a time.'
               : fresh.length > 0 ? 'Check your choices, then press the button or Enter.'
-                : outdated.length > 0 ? 'You changed your choices. Press the button or Enter to use them.'
-                  : finished.length > 0 ? 'Done. Add more files, or change a choice to mirror them again.' : 'Add your files first.'}
+                : targets.length > 0 ? 'The new version is added under the ones you have.'
+                  : finished.length > 0 ? 'Done. Add more files, or choose another speed to add a version.' : 'Add your files first.'}
           </p>
         </div>
       </div>
@@ -402,7 +477,7 @@ export default function MirrorView() {
         </div>
       )}
 
-      {jobs.map((job) => <Job key={job.id} job={job} playing={playing} onPlay={play} onRemake={remake} onRemove={remove} />)}
+      {jobs.map((job) => <Job key={job.id} job={job} chosen={sensor} playing={playing} onPlay={play} onMake={make} onDrop={drop} onRelabel={relabel} onRemove={remove} />)}
 
       <section className="mirror-method">
         <h2>Method</h2>
