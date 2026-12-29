@@ -1,6 +1,7 @@
 import { stated } from '../shared/sensors'
-import { VERSION, TAPS } from './method'
+import { VERSION, TAPS, makeTones, testTones } from './method'
 import { spectrumPng } from './spectrum'
+import { encode, header } from './wav'
 import { ZIP_LIMIT, zip } from './zip'
 
 const base = (name) => name.replace(/\.[^.]+$/, '')
@@ -39,6 +40,14 @@ export function download(blob, name) {
   a.download = name
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 60000)
+}
+
+// The tones of the test as a WAV file, so that any other program can be tested too
+export function downloadTones(kind) {
+  const { rate, kept, removed } = testTones[kind]
+  const data = encode(makeTones(kind), 1)
+  const note = `Test tones: ${[...kept, removed].join(', ')} Hz`
+  download(new Blob([header(rate, data.length, note, `Parasonic Mirror ${VERSION}`), data, new Uint8Array(data.length % 2)], { type: 'audio/wav' }), `test-tones-${kind}.wav`)
 }
 
 export const pictureOf = (job) => spectrumPng({ source: job.source, sensor: job.sensor, bands: bandsOf(job) })

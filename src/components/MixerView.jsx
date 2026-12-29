@@ -358,7 +358,7 @@ export default function MixerView() {
       <div className="mixer-buttons">
         <button
           type="button" role="switch" aria-checked={limited} aria-label="Limiter" className="pill limiter"
-          title={limited ? 'Protects speakers and ears. Switch off to push the sound to the maximum.' : 'Nothing holds the level back. Turn your speakers down first.'}
+          title={limited ? 'Protects speakers and ears. Switch off to push the sound to the maximum.' : 'Nothing holds the level back. Turn the speakers down first.'}
           onClick={toggleLimiter}
         >
           {limited ? `Limiter on, ${CEILING_DB} dB`.replace('-', '\u2212') : 'Limiter off'}

@@ -179,7 +179,7 @@ async function run({ file, wanted, sensor, known }) {
 
 onmessage = async ({ data }) => {
   if (data.type === 'test') {
-    postMessage({ type: 'tested', passed: selfTest() })
+    postMessage({ type: 'tested', ...selfTest() })
     return
   }
   try {

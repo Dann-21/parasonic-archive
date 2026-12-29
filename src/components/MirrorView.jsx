@@ -4,7 +4,7 @@ import { BAR_HEIGHT, barsPath } from '../shared/bars'
 import { VERSION, infrasound, ultrasound } from '../mirror/method'
 import { hertz, spectrumSvg } from '../mirror/spectrum'
 import { aboutInfrasound, aboutUltrasound, speedAdvice, speedLabel } from '../mirror/words'
-import { bandsOf, download, downloadAll, madeOf, pictureName, pictureOf, table } from '../mirror/save'
+import { bandsOf, download, downloadAll, downloadTones, madeOf, pictureName, pictureOf, table } from '../mirror/save'
 import { CloseIcon, PlayButton } from './Icons'
 import Plate from './Plate'
 import './MirrorView.css'
@@ -145,7 +145,7 @@ function Series({ job, kind, busy, playing, onPlay, onMake, onDrop }) {
       <div className="mirror-result none">
         <h3>No {kind} to mirror</h3>
         <p>Nothing was made, because this recording holds no useful {kind}.</p>
-        {steady && <button type="button" className="mirror-link" disabled={busy} onClick={() => onMake(job.id, kind, none.speed)}>I know there is some. Make it anyway</button>}
+        {steady && <button type="button" className="mirror-link" disabled={busy} onClick={() => onMake(job.id, kind, none.speed)}>Make it anyway</button>}
       </div>
     )
   }
@@ -234,6 +234,60 @@ function Job({ job, chosen, playing, onPlay, onMake, onDrop, onRelabel, onRemove
   )
 }
 
+const pitch = (hz, digits) => (hz >= 1000 ? `${(hz / 1000).toFixed(digits && 3)} kHz` : `${hz.toFixed(digits)} Hz`)
+const level = (db) => `${Math.abs(db) < 0.005 ? '' : db < 0 ? '\u2212' : '+'}${Math.abs(db).toFixed(2)} dB`
+
+// What the page measured when it opened, next to what other programs give
+function Test({ results }) {
+  return (
+    <section className="mirror-method">
+      <h2>Test</h2>
+      <div>
+        <p>A true mirror multiplies every frequency by the same number, keeps its strength and lets nothing else through. Three comparisons show that this one does.</p>
+
+        <h3>With arithmetic</h3>
+        <p>Tones of known pitch are sent through each time this page opens. The result is then searched for its strongest tones, which have to be where the multiplication says.</p>
+        {results ? ['infrasound', 'ultrasound'].map((kind) => (
+          <table key={kind} className="mirror-table">
+            <caption>{kind === 'infrasound' ? `Infrasound, ${results[kind].speed} times faster` : `Ultrasound, ${results[kind].speed} times slower`}, measured now in this browser</caption>
+            <thead><tr><th scope="col">Sent in</th><th scope="col">Expected</th><th scope="col">Measured</th><th scope="col">Level</th></tr></thead>
+            <tbody>
+              {results[kind].rows.map((r) => (
+                <tr key={r.sent}><th scope="row">{pitch(r.sent, 0)}</th><td>{pitch(r.goal, 2)}</td><td>{pitch(r.heard, 2)}</td><td>{level(r.level)}</td></tr>
+              ))}
+              <tr><th scope="row">{pitch(results[kind].removed.sent, 0)}</th><td>removed</td><td>removed</td><td>&minus;{Math.abs(results[kind].removed.level).toFixed(0)} dB</td></tr>
+            </tbody>
+          </table>
+        )) : <p className="mirror-busy">Measuring</p>}
+
+        <h3>With the usual pitch shift</h3>
+        <p>Music programs change the pitch and keep the length. To do so they cut the sound into short pieces, often shorter than one slow wave. 10 Hz and 11 Hz, sent in together, show what that does:</p>
+        <table className="mirror-table wrap">
+          <thead><tr><th scope="col">16 times higher</th><th scope="col">Strongest tones</th><th scope="col">In the right place</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Expected</th><td>160 and 176 Hz</td><td>100%</td></tr>
+            <tr><th scope="row">Mirror</th><td>160 and 176 Hz</td><td>100%</td></tr>
+            <tr><th scope="row">Pitch shift, length kept</th><td>one, near 168 Hz</td><td>4%</td></tr>
+          </tbody>
+        </table>
+        <p>The tone near 168 Hz was never in the recording. In five field recordings, the same pitch shift moved the balance between frequencies by 4 to 14 dB where it was worst. Mirror moved it by less than 0.1 dB. The price of being exact is time: a minute of infrasound becomes almost four seconds.</p>
+
+        <h3>With a second program</h3>
+        <p>The method was written again from its description, with other tools, and given the same files: an ocean, a guardrail, the ground under a tree and a rising test tone. The two results differ by a signal at least 87 dB weaker than the sound, more than 20,000 times smaller.</p>
+
+        <h3>What it doesn't show</h3>
+        <p>Levels are relative, because field microphones are seldom calibrated. The test proves where a frequency comes from, not what made it: an electronic whine is mirrored as faithfully as a bat.</p>
+
+        <p className="mirror-small">Pitch shift: Rubber Band library, through FFmpeg 6.1. Second program: SciPy 1.18. Both compared on 29 December 2026.</p>
+        <div className="mirror-links">
+          <button type="button" className="mirror-link" onClick={() => downloadTones('infrasound')}>Download the infrasound tones</button>
+          <button type="button" className="mirror-link" onClick={() => downloadTones('ultrasound')}>Download the ultrasound tones</button>
+        </div>
+      </div>
+    </section>
+  )
+}
+
 export default function MirrorView() {
   const [type, setType] = useState('omni')
   const [mic, setMic] = useState('')
@@ -243,6 +297,7 @@ export default function MirrorView() {
   const [speeds, setSpeeds] = useState({ infrasound: infrasound.speed, ultrasound: ultrasound.speed })
   const [jobs, setJobs] = useState([])
   const [tested, setTested] = useState(null)
+  const [test, setTest] = useState(null)
   const [over, setOver] = useState(false)
   const [playing, setPlaying] = useState(null)
   const [packing, setPacking] = useState('')
@@ -277,7 +332,7 @@ export default function MirrorView() {
     workerRef.current = worker
     const change = (fn) => setJobs((all) => all.map((j) => (j.state === 'working' ? fn(j) : j)))
     worker.onmessage = ({ data }) => {
-      if (data.type === 'tested') setTested(data.passed)
+      if (data.type === 'tested') { setTested(data.passed); setTest(data.results) }
       else if (data.type === 'progress') change((j) => ({ ...j, stage: data.stage, share: data.share }))
       else if (data.type === 'source') change((j) => ({ ...j, source: data.source }))
       else if (data.type === 'result') change((j) => ({ ...j, results: [...j.results.filter((r) => r.kind !== data.kind || (r.blob && r.speed !== data.speed)), data] }))
@@ -385,7 +440,7 @@ export default function MirrorView() {
           <h1>Mirror</h1>
           <p className="mirror-intro">
             Turns a field recording into its parasonic mirror: infrasound raised, or ultrasound lowered, until it can be heard.
-            Everything happens on your computer. Nothing is uploaded.
+            Everything happens on this computer. Nothing is uploaded.
           </p>
 
           <div className="mirror-fields">
@@ -410,7 +465,7 @@ export default function MirrorView() {
           </div>
 
           <fieldset className="mirror-goal">
-            <legend>What do you want to hear?</legend>
+            <legend>What to listen for</legend>
             <div>
               {Object.entries(goals).map(([id, label]) => (
                 <label key={id} className={goal === id ? 'on' : ''}>
@@ -445,7 +500,7 @@ export default function MirrorView() {
             <Plate angle={goal === 'infrasound' ? Math.PI / 2 : -Math.PI / 2} sounding={Boolean(current) || over} volume={1} color={goal === 'infrasound' ? 'var(--blue)' : 'var(--air)'} />
             <button type="button" disabled={!ready} onClick={() => inputRef.current.click()}>
               <span>
-                {jobs.length ? 'Drop more WAV files' : 'Drop your WAV files here'}<br />or choose them
+                {jobs.length ? 'Drop more WAV files' : 'Drop WAV files here'}<br />or choose them
                 <small>{kinds.join(' + ')}</small>
               </span>
             </button>
@@ -457,9 +512,9 @@ export default function MirrorView() {
           </button>
           <p className="mirror-hint">
             {left > 0 ? 'One recording at a time.'
-              : fresh.length > 0 ? 'Check your choices, then press the button or Enter.'
-                : targets.length > 0 ? 'The new version is added under the ones you have.'
-                  : finished.length > 0 ? 'Done. Add more files, or choose another speed to add a version.' : 'Add your files first.'}
+              : fresh.length > 0 ? 'Check the choices, then press the button or Enter.'
+                : targets.length > 0 ? 'The new version is added under the ones already made.'
+                  : finished.length > 0 ? 'Done. Add more files, or choose another speed to add a version.' : 'Add files first.'}
           </p>
         </div>
       </div>
@@ -484,19 +539,20 @@ export default function MirrorView() {
         <div>
           <p>The recording is filtered once and then played at another speed. Nothing else is done to it. Every frequency is multiplied by the same number, so the original pitch can always be worked out from the one that is heard.</p>
           <dl>
-            <dt>Infrasound</dt><dd>1 to 20 Hz is kept and played faster. Divide what you hear by the speed: at 16 times, 160 Hz was 10 Hz.</dd>
-            <dt>Ultrasound</dt><dd>Everything above 20 kHz is kept and played slower. Multiply what you hear by the speed: at 4 times, 10 kHz was 40 kHz.</dd>
+            <dt>Infrasound</dt><dd>1 to 20 Hz is kept and played faster. Divide what is heard by the speed: at 16 times, 160 Hz was 10 Hz.</dd>
+            <dt>Ultrasound</dt><dd>Everything above 20 kHz is kept and played slower. Multiply what is heard by the speed: at 4 times, 10 kHz was 40 kHz.</dd>
             <dt>Speed</dt><dd>16 times for infrasound and 4 times for ultrasound are recommended, so that recordings can be compared. Any other choice is written in the file name and in the table.</dd>
             <dt>Useful or not</dt><dd>A sound is only made if the band holds more than equipment noise: its level has to change, or a tone has to stand out, or it has to lie clearly above the noise of the recorder.</dd>
             <dt>Filter</dt><dd>Linear phase, 8191 taps, more than 100 dB of rejection.</dd>
             <dt>Edges</dt><dd>The start and end of the original are faded, over half a second for infrasound and a hundredth of a second for ultrasound, so that the cut does not make a click.</dd>
             <dt>Level</dt><dd>One gain for the whole file, so that its loudest point is at &minus;3 dB. The gain is written in the table.</dd>
-            <dt>Test</dt><dd>{tested === true ? 'Done when you opened this page: 10 Hz came out at 160 Hz, 40 kHz at 10 kHz, and audible tones were removed.' : 'Known tones are sent through each time this page opens.'}</dd>
           </dl>
-          <p>Seismologists call this audification, and bat researchers call it time expansion. The pitch is not shifted with the duration kept, because that breaks slow waves into pieces and moves them to frequencies that were never there.</p>
-          <p className="mirror-cite">To cite it: Farrugia, D. (2026). Parasonic Mirror (version {VERSION}) [Software]. https://parasonicarchive.net/mirror</p>
+          <p>Seismologists call this audification, and bat researchers call it time expansion.</p>
         </div>
       </section>
+
+      <Test results={test} />
+      <p className="mirror-cite">To cite it: Farrugia, D. (2026). Parasonic Mirror (version {VERSION}) [Software]. https://parasonicarchive.net/mirror</p>
     </main>
   )
 }

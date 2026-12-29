@@ -1,7 +1,7 @@
 // The method, in one place. Changing a number here changes the method,
 // so change the version with it.
 
-import { Decimator, Interpolator, StreamFilter, bandpass, highpass } from './dsp'
+import { Decimator, FFT, Interpolator, StreamFilter, bandpass, highpass, join } from './dsp'
 
 export const VERSION = '1.1'
 export const TAPS = 8191
@@ -57,42 +57,77 @@ export function ultrasoundMirror(rate, speed = ultrasound.speed) {
   }
 }
 
-// Measures how strong any one frequency is, away from the edges
-function strengthOf(y, rate) {
-  const from = Math.floor(y.length * 0.2)
-  const n = Math.floor(y.length * 0.6)
-  return (f) => {
-    let c = 0, s = 0
-    for (let i = 0; i < n; i++) {
-      const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n)
-      const a = (2 * Math.PI * f * i) / rate
-      c += w * y[from + i] * Math.cos(a)
-      s += w * y[from + i] * Math.sin(a)
-    }
-    return (Math.hypot(c, s) / n) * 4
+// The test: known tones are sent through, and the result is searched for its
+// strongest tones without being told where they should be. 10 and 11 Hz are
+// sent together because methods that cut sound into grains melt them into one.
+export const testTones = {
+  infrasound: { rate: 48000, seconds: 24, kept: [5, 10, 11, 19], removed: 100 },
+  ultrasound: { rate: 192000, seconds: 0.5, kept: [25000, 40000, 60000], removed: 10000 },
+}
+const LEVEL = 0.15
+
+export function makeTones(kind) {
+  const { rate, seconds, kept, removed } = testTones[kind]
+  const x = new Float64Array(Math.floor(rate * seconds))
+  for (const f of [...kept, removed]) for (let i = 0; i < x.length; i++) x[i] += LEVEL * Math.sin((2 * Math.PI * f * i) / rate)
+  return x
+}
+
+// Size of every frequency in a sound, leaving out its edges
+function sizes(y) {
+  const from = Math.floor(y.length * 0.1)
+  const count = Math.floor(y.length * 0.8)
+  const n = 2 ** Math.ceil(Math.log2(count * 4))
+  const re = new Float64Array(n)
+  const im = new Float64Array(n)
+  let sum = 0
+  for (let i = 0; i < count; i++) {
+    const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / count)
+    sum += w
+    re[i] = w * y[from + i]
+  }
+  new FFT(n).run(re, im)
+  return Float64Array.from({ length: n / 2 }, (_, i) => (2 * Math.hypot(re[i], im[i])) / sum)
+}
+
+function strongest(size, step, count) {
+  const left = size.slice()
+  const found = []
+  for (let k = 0; k < count; k++) {
+    let at = 1
+    for (let i = 2; i < left.length - 1; i++) if (left[i] > left[at]) at = i
+    const [a, b, c] = [size[at - 1], size[at], size[at + 1]].map(Math.log)
+    const shift = (0.5 * (a - c)) / (a - 2 * b + c)
+    found.push({ heard: (at + shift) * step, level: 20 * Math.log10(Math.exp(b - 0.25 * (a - c) * shift) / LEVEL) })
+    left.fill(0, Math.max(0, Math.floor(at * 0.96)), Math.ceil(at * 1.04))
+  }
+  return found.sort((x, y) => x.heard - y.heard)
+}
+
+function testOne(kind) {
+  const { rate, seconds, kept, removed } = testTones[kind]
+  const low = kind === 'infrasound'
+  const { speed } = low ? infrasound : ultrasound
+  const mirror = low ? infrasoundMirror(rate) : ultrasoundMirror(rate)
+  const parts = []
+  mirror.push(makeTones(kind), (y) => parts.push(y))
+  mirror.end((y) => parts.push(y))
+  const y = join(parts)
+  const size = sizes(y)
+  const step = mirror.rate / (size.length * 2)
+  const goal = (f) => (low ? f * speed : f / speed)
+  const found = strongest(size, step, kept.length)
+  const rows = kept.map((sent, i) => ({ sent, goal: goal(sent), ...found[i] }))
+  const place = Math.round(goal(removed) / step)
+  const rest = 20 * Math.log10(Math.max(1e-9, ...size.subarray(Math.floor(place * 0.99), Math.ceil(place * 1.01))) / LEVEL)
+  const length = low ? seconds / speed : seconds * speed
+  return {
+    speed, rows, removed: { sent: removed, level: rest },
+    passed: rows.every((r) => Math.abs(r.heard / r.goal - 1) < 1e-4 && Math.abs(r.level) < 0.05) && rest < -80 && Math.abs(y.length / mirror.rate - length) < 0.01,
   }
 }
 
-function runTone(make, rate, seconds, tones) {
-  const x = new Float64Array(Math.floor(rate * seconds))
-  for (let i = 0; i < x.length; i++) tones.forEach((f) => { x[i] += 0.2 * Math.sin((2 * Math.PI * f * i) / rate) })
-  const mirror = make(rate)
-  const parts = []
-  const emit = (y) => parts.push(y)
-  mirror.push(x, emit)
-  mirror.end(emit)
-  const y = new Float64Array(parts.reduce((s, p) => s + p.length, 0))
-  let at = 0
-  parts.forEach((p) => { y.set(p, at); at += p.length })
-  return { level: strengthOf(y, mirror.rate), length: y.length / mirror.rate }
-}
-
-// Known tones go in, and must come out where the arithmetic says: 10 Hz at
-// 160 Hz, 40 kHz at 10 kHz, and audible tones not at all.
 export function selfTest() {
-  const near = (v, goal, tolerance) => Math.abs(v - goal) <= tolerance
-  const low = runTone(infrasoundMirror, 48000, 24, [10, 100])
-  const high = runTone(ultrasoundMirror, 192000, 0.5, [40000, 10000])
-  return near(low.level(160), 0.2, 0.004) && low.level(1600) < 1e-4 && near(low.length, 24 / 16, 0.01)
-    && near(high.level(10000), 0.2, 0.004) && high.level(2500) < 1e-4 && near(high.length, 2, 0.01)
+  const results = { infrasound: testOne('infrasound'), ultrasound: testOne('ultrasound') }
+  return { passed: results.infrasound.passed && results.ultrasound.passed, results }
 }

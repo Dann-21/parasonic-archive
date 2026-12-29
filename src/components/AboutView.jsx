@@ -85,9 +85,9 @@ export default function AboutView() {
           These sounds were picked up through metal railings, drainpipes, manhole covers, glass, ground. 
           Because conducted sound is shaped as much by what it passes through as by what caused it, 
           the same event — rain, footsteps, traffic, wind —
-          sounds entirely different depending on the material carrying it to the microphone. Some of these
-          geophone recordings are paired with a second, infrasonic version: the same take, transposed up
-          two octaves and filtered to isolate the register that sits under 20Hz. 
+          sounds entirely different depending on the material carrying it to the microphone. Each of these
+          geophone recordings is paired with a second, infrasonic version: the same take, filtered to isolate 
+          the register that sits under 20Hz and transposed up four octaves, which makes it sixteen times shorter. 
           These frequencies are usually felt, in the chest or through the floor, rather than heard outright. 
           Lastly, several microphones with ultrasonic capabilities, among them ones soldered around Primo EM258 capsules, 
           extend listening in the opposite direction, into frequencies above the audible range.

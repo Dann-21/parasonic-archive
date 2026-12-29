@@ -140,7 +140,7 @@ export default function RadioView() {
   const color = elementColors[mode === 'elements' ? station : entityElements[station]?.[0]] || elementColors.Metal
 
   let line = 'Off. The plate is at rest.'
-  if (trouble) line = 'The recordings are not loading. Check your connection, then press Stop and Listen.'
+  if (trouble) line = 'The recordings are not loading. Check the connection, then press Stop and Listen.'
   else if (power && mode === 'elements') line = `Everything the archive holds of ${station.toLowerCase()}, one recording after another.`
   else if (power) line = 'Every recording that has touched this object, or something it touched.'
 
