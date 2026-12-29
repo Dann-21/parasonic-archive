@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
+import { pages } from '../data/pages'
 import { recordings } from '../data/recordings'
 import { catColors, elementColors, elementsForRecording } from '../shared/archive'
 import { usePlayer } from '../shared/usePlayer'
@@ -38,6 +39,7 @@ function coordSeedFor(recording) {
 }
 
 function jitteredCoords(recording) {
+  if (recording.place) return recording.place // the exact spot, when it is known
   const cityName = recording.location.split(',')[0].trim()
   const base = cityCoords[cityName]
   if (!base) return null
@@ -62,7 +64,7 @@ function clouds(colors) {
 }
 
 function detailsHtml(r) {
-  return `<h3>Details</h3><p><strong>Mic:</strong> ${r.micMethod}</p><p>${r.description || 'No story added yet for this recording.'}</p>`
+  return `<h3>Details</h3><p><strong>Mic:</strong> ${r.micMethod}</p><p>${r.description || pages[r.page]?.text || 'No story added yet for this recording.'}</p>`
 }
 
 export default function MapView() {

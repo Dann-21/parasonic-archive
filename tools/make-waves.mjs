@@ -3,36 +3,41 @@
 //
 // Run it again after adding recordings (needs ffmpeg installed):
 //   npm run waves
-// By default it reads the MP3 previews in ..\PreviewsMP3 and its subfolders. A
-// recording without a preview there keeps the waveform it had. For another folder:
+// By default it reads the MP3 previews in ..\PreviewsMP3 and in the dated batches
+// in ..\RECS4ARC, subfolders included. A recording without a preview there keeps
+// the waveform it had. For another folder:
 //   npm run waves -- "D:\some\other\folder"
 
 import { spawnSync } from 'node:child_process'
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { pages } from '../src/data/pages.js'
 import { recordings } from '../src/data/recordings.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const folder = path.resolve(process.argv[2] || path.join(root, '..', 'PreviewsMP3'))
+const folders = process.argv[2] ? [path.resolve(process.argv[2])] : ['PreviewsMP3', 'RECS4ARC'].map((name) => path.join(root, '..', name)).filter(existsSync)
 const LEVELS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 const BARS = 160
-const RATE = 8000
+const rateFor = (r) => (r.frequencyCategory === 'Ultrasound' ? 24000 : 8000) // lowered ultrasound can lie above 4 kHz
 
 const target = path.join(root, 'src', 'data', 'waves.json')
 const before = JSON.parse(readFileSync(target, 'utf8'))
-const previews = new Map(readdirSync(folder, { recursive: true }).filter((f) => /\.mp3$/i.test(f)).map((f) => [path.basename(f), path.join(folder, f)]))
+const previews = new Map(folders.flatMap((folder) => readdirSync(folder, { recursive: true }).filter((f) => /\.mp3$/i.test(f)).map((f) => [path.basename(f), path.join(folder, f)])))
 
+// the originals shown on the pages of the recordings have a waveform too
+const sounds = [...recordings, ...Object.values(pages).map((p) => p.original).filter((o) => o?.audioFile)]
 const waves = {}
 const missing = []
 const keep = (r, file) => { if (before[r.id]) waves[r.id] = before[r.id]; else missing.push(file) }
 
-for (const r of recordings) {
-  const file = decodeURIComponent(r.audioFile.split('/').pop()).replace(/\.wav$/i, '.mp3')
+for (const r of sounds) {
+  const file = decodeURIComponent(r.audioFile.split('/').pop()).replace(/\.(wav|flac)$/i, '.mp3')
   const full = previews.get(file)
   if (!full) { keep(r, file); continue }
 
-  const out = spawnSync('ffmpeg', ['-v', 'error', '-i', full, '-ac', '1', '-ar', String(RATE), '-f', 's16le', '-'], { maxBuffer: 1024 ** 3 })
+  const rate = rateFor(r)
+  const out = spawnSync('ffmpeg', ['-v', 'error', '-i', full, '-ac', '1', '-ar', String(rate), '-f', 's16le', '-'], { maxBuffer: 1024 ** 3 })
   if (out.error) throw out.error
   const samples = new Int16Array(out.stdout.buffer, out.stdout.byteOffset, Math.floor(out.stdout.length / 2))
   if (samples.length === 0) { keep(r, file); continue }
@@ -45,11 +50,11 @@ for (const r of recordings) {
   })
   const top = Math.max(...loud, 1)
   waves[r.id] = [
-    Math.round(samples.length / RATE),
+    Math.round(samples.length / rate),
     loud.map((v) => LEVELS[Math.round(Math.sqrt(v / top) * 63)]).join(''),
   ]
 }
 
 writeFileSync(target, JSON.stringify(waves, null, 0).replaceAll('],"', '],\n"') + '\n')
-console.log(`${Object.keys(waves).length} of ${recordings.length} recordings have a waveform`)
+console.log(`${Object.keys(waves).length} of ${sounds.length} sounds have a waveform`)
 if (missing.length) console.log('No preview found for:\n  ' + missing.join('\n  '))

@@ -32,9 +32,19 @@ export const entityElements = {
   'Wind': ['Wind'],
   'Leaf': ['Biological'],
   'Bird': ['Wind', 'Biological'],
+  'Bush-cricket': ['Biological'],
+  'Window': ['Wind'],
+  'Room': ['Wind'],
+  'Wall': ['Ground'],
+  'Piano': ['Metal'],
+  'Grass': ['Biological', 'Ground'],
   'Balcony railing': ['Metal'],
   'Bus': ['Electricity', 'Metal'],
   'Hand rails': ['Metal'],
+  'Shed door': ['Metal'],
+  'Sculpture': ['Metal'],
+  'Seat': ['Metal'],
+  'Table': ['Metal'],
   'Electrical cables': ['Electricity'],
   'Traffic': ['Metal', 'Biological', 'Heat'],
   'Traffic light': ['Electricity', 'Metal'],
@@ -101,11 +111,11 @@ export function entitiesOfElement(name) {
 }
 
 // the compressed version used for playing in the browser;
-// the original WAV stays reserved for downloads
+// the original stays reserved for downloads
 export function previewUrlFor(recording) {
   const parts = recording.audioFile.split('/')
   const filename = parts.pop()
-  return [...parts, 'previews', filename.replace(/\.wav$/i, '.mp3')].join('/')
+  return [...parts, 'previews', filename.replace(/\.(wav|flac)$/i, '.mp3')].join('/')
 }
 
 export function connectedTo(entity) {

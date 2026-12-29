@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { equipment, recognise } from '../shared/sensors'
+import { layouts } from '../shared/ambisonic'
+import { spaceFromBlob, useSpace } from '../shared/useSpace'
 import { BAR_HEIGHT, barsPath } from '../shared/bars'
 import { VERSION, infrasound, ultrasound } from '../mirror/method'
 import { hertz, spectrumSvg } from '../mirror/spectrum'
 import { aboutInfrasound, aboutUltrasound, speedAdvice, speedLabel } from '../mirror/words'
 import { bandsOf, download, downloadAll, downloadTones, madeOf, pictureName, pictureOf, table } from '../mirror/save'
 import { CloseIcon, PlayButton } from './Icons'
+import Around from './Around'
 import Plate from './Plate'
 import './MirrorView.css'
 
@@ -13,6 +16,7 @@ const types = {
   directional: { label: 'Directional mic', usual: 'ultrasound' },
   condenser: { label: 'Condenser mic', usual: 'ultrasound' },
   omni: { label: 'Omni mic', usual: 'ultrasound' },
+  ambisonic: { label: 'Ambisonic mic', usual: 'ultrasound' },
   detector: { label: 'Ultrasonic detector', usual: 'ultrasound', slower: 8 },
   geophone: { label: 'Geophone', usual: 'infrasound' },
   hydrophone: { label: 'Hydrophone', usual: 'both' },
@@ -20,7 +24,7 @@ const types = {
 }
 const goals = { infrasound: 'Infrasound', ultrasound: 'Ultrasound', both: 'Both' }
 const methods = { infrasound, ultrasound }
-const sameSensor = (a, b) => ['kind', 'name', 'recorder', 'parameters'].every((k) => a[k] === b[k])
+const sameSensor = (a, b) => ['kind', 'name', 'recorder', 'parameters', 'layout'].every((k) => a[k] === b[k])
 const sameFile = (a, b) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified
 const kindsOf = (goal) => (goal === 'both' ? ['infrasound', 'ultrasound'] : [goal])
 
@@ -69,6 +73,38 @@ function Player({ result, playing, onPlay }) {
           type="range" min="0" max="1000" value={Math.round(progress * 1000)} aria-label={'Position in ' + result.name}
           onChange={(e) => { const a = audioRef.current; if (a.duration) a.currentTime = (Number(e.target.value) / 1000) * a.duration }}
         />
+      </div>
+    </div>
+  )
+}
+
+// Four channels need headphones and a direction to face
+function SpacePlayer({ result, playing, onPlay }) {
+  const ended = useCallback(() => onPlay(null), [onPlay])
+  const { state, progress, angle, open, play, pause, seek, turn } = useSpace(ended)
+  const path = useMemo(() => barsPath(result.bars), [result.bars])
+
+  useEffect(() => { if (!playing) pause() }, [playing, pause])
+
+  function toggle() {
+    if (playing) { onPlay(null); return }
+    onPlay(result.blob)
+    if (state === 'open') play()
+    else open(result.rate, spaceFromBlob(result.blob, result.frames), () => progress)
+  }
+
+  return (
+    <div className="mirror-space">
+      <Around angle={angle} sounding={playing && state === 'open'} active={state === 'open'} color="var(--air)" label={'Direction to face in ' + result.name} onTurn={turn}>
+        {state !== 'open' && <span>{state === 'failed' ? 'It could not be played' : 'Play, then drag the rings to turn. Needs headphones.'}</span>}
+      </Around>
+      <div className="mirror-player">
+        <PlayButton playing={playing} loading={state === 'loading'} label={result.name} onClick={toggle} />
+        <div className="waveform">
+          <svg aria-hidden="true" viewBox={`0 0 160 ${BAR_HEIGHT}`} preserveAspectRatio="none"><path d={path} /></svg>
+          <svg aria-hidden="true" className="played" viewBox={`0 0 160 ${BAR_HEIGHT}`} preserveAspectRatio="none" style={{ clipPath: `inset(0 ${100 - progress * 100}% 0 0)` }}><path d={path} /></svg>
+          <input type="range" min="0" max="1000" value={Math.round(progress * 1000)} aria-label={'Position in ' + result.name} onChange={(e) => seek(Number(e.target.value) / 1000)} />
+        </div>
       </div>
     </div>
   )
@@ -124,9 +160,9 @@ function Take({ take: r, playing, onPlay, onDrop }) {
     <li className="mirror-take">
       <h4>{title}</h4>
       <p>{clock(r.seconds)} long. {low ? `10 Hz is heard at ${hertz(10 * r.speed)}.` : `${hertz(20000)} is heard at ${hertz(20000 / r.speed)}.`}</p>
-      <Player result={r} playing={playing} onPlay={onPlay} />
+      {r.space ? <SpacePlayer result={r} playing={playing} onPlay={onPlay} /> : <Player result={r} playing={playing} onPlay={onPlay} />}
       <div className="mirror-actions">
-        <button type="button" className="mirror-plain" onClick={() => download(r.blob, r.name)}><DownloadIcon /> Download <span>WAV, {size(r.blob.size)}</span></button>
+        <button type="button" className="mirror-plain" onClick={() => download(r.blob, r.name)}><DownloadIcon /> Download <span>{r.space ? 'AmbiX WAV' : 'WAV'}, {size(r.blob.size)}</span></button>
         <button type="button" className="mirror-link" aria-label={`Remove the version ${title}`} onClick={() => onDrop(r)}>Remove</button>
       </div>
     </li>
@@ -153,7 +189,7 @@ function Series({ job, kind, busy, playing, onPlay, onMake, onDrop }) {
   return (
     <div className="mirror-result">
       <h3>{low ? 'Infrasound, raised' : 'Ultrasound, lowered'}{takes.length > 1 && <span>{takes.length} versions</span>}</h3>
-      {low && ['directional', 'condenser', 'omni'].includes(job.sensor.kind) && <p className="mirror-warn">In the open air, much of this can be wind pressing on the microphone.</p>}
+      {low && ['directional', 'condenser', 'omni', 'ambisonic'].includes(job.sensor.kind) && !job.source.layout && <p className="mirror-warn">In the open air, much of this can be wind pressing on the microphone.</p>}
       <ol className="mirror-takes">
         {takes.map((r) => <Take key={r.speed} take={r} playing={playing === r.blob} onPlay={onPlay} onDrop={(t) => onDrop(job.id, t)} />)}
       </ol>
@@ -195,8 +231,11 @@ function Job({ job, chosen, playing, onPlay, onMake, onDrop, onRelabel, onRemove
         <p className="mirror-facts">
           {equipment(sensor)}<br />
           The file: {[`${source.rate / 1000} kHz, ${source.bits}-bit`, clock(source.seconds), source.date].filter(Boolean).join(', ')}
-          {source.channels > 1 && `, channel ${source.channel} of ${source.channels}`}
+          {source.layout ? `, four channels in ${layouts[source.layout].split(':')[0]}, all kept` : source.channels > 1 && `, channel ${source.channel} of ${source.channels}`}
         </p>
+      )}
+      {source && sensor.kind === 'ambisonic' && !source.layout && (
+        <p className="mirror-warn">{source.channels === 4 ? 'The file doesn’t say in which order its four channels are, so only the loudest was used. Choose the order above, then change it here.' : `An ambisonic recording has four channels. This file has ${source.channels}, so its loudest was used and the directions are lost.`}</p>
       )}
       {job.state === 'done' && !sameSensor(sensor, chosen) && (
         <button type="button" className="mirror-link" onClick={() => onRelabel(job.id)}>Not right? Change it to: {equipment(chosen)}</button>
@@ -293,6 +332,7 @@ export default function MirrorView() {
   const [mic, setMic] = useState('')
   const [recorder, setRecorder] = useState('')
   const [parameters, setParameters] = useState('')
+  const [layout, setLayout] = useState('')
   const [goal, setGoal] = useState('ultrasound')
   const [speeds, setSpeeds] = useState({ infrasound: infrasound.speed, ultrasound: ultrasound.speed })
   const [jobs, setJobs] = useState([])
@@ -314,7 +354,7 @@ export default function MirrorView() {
   const ready = tested !== false
 
   // the choices as they are now; they count when "Mirror" is pressed
-  const sensor = { kind: type, label: types[type].label, name: mic.trim(), recorder: recorder.trim(), parameters: parameters.trim(), high: recognise(mic)?.high }
+  const sensor = { kind: type, label: types[type].label, name: mic.trim(), recorder: recorder.trim(), parameters: parameters.trim(), layout: type === 'ambisonic' ? layout : '', high: recognise(mic)?.high }
   // the versions a recording doesn't have yet
   const missing = (job) => kinds
     .filter((kind) => !(job.sensor.kind === 'geophone' && kind === 'ultrasound'))
@@ -388,7 +428,7 @@ export default function MirrorView() {
         ...j, state: 'waiting', sensor, results: [],
         wanted: wanted.length > 0 ? wanted : [{ kind: deaf ? 'infrasound' : 'ultrasound', speed: speeds[deaf ? 'infrasound' : 'ultrasound'] }],
         // what was measured stays true, unless it is now a geophone or no longer one
-        source: (j.sensor.kind === 'geophone') === deaf ? j.source : undefined,
+        source: (j.sensor.kind === 'geophone') === deaf && j.sensor.layout === sensor.layout ? j.source : undefined,
       }
     }))
   }
@@ -462,6 +502,15 @@ export default function MirrorView() {
               <span>Parameters of recording <em>(optional)</em></span>
               <input type="text" value={parameters} placeholder="48 kHz, 16-bit" onChange={(e) => setParameters(e.target.value)} />
             </label>
+            {type === 'ambisonic' && (
+              <label>
+                <span>Order of the four channels</span>
+                <select value={layout} onChange={(e) => setLayout(e.target.value)}>
+                  <option value="">As written in the file</option>
+                  {Object.entries(layouts).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                </select>
+              </label>
+            )}
           </div>
 
           <fieldset className="mirror-goal">
@@ -542,7 +591,8 @@ export default function MirrorView() {
             <dt>Infrasound</dt><dd>1 to 20 Hz is kept and played faster. Divide what is heard by the speed: at 16 times, 160 Hz was 10 Hz.</dd>
             <dt>Ultrasound</dt><dd>Everything above 20 kHz is kept and played slower. Multiply what is heard by the speed: at 4 times, 10 kHz was 40 kHz.</dd>
             <dt>Speed</dt><dd>16 times for infrasound and 4 times for ultrasound are recommended, so that recordings can be compared. Any other choice is written in the file name and in the table.</dd>
-            <dt>Useful or not</dt><dd>A sound is only made if the band holds more than equipment noise: its level has to change, or a tone has to stand out, or it has to lie clearly above the noise of the recorder.</dd>
+            <dt>Ambisonic</dt><dd>All four channels get the same filter, speed and gain, so every sound stays in its direction. The result is written as AmbiX. Infrasound is the exception: its waves are longer than 17 metres and give no direction, so the four capsules are added into one pressure signal.</dd>
+            <dt>Useful or not</dt><dd>A sound is only made if the band holds more than equipment noise: its level has to change, or a tone has to stand out, or it has to lie clearly above the noise of the recorder. With an ambisonic microphone, ultrasound has to reach all four capsules, and infrasound has to push them together.</dd>
             <dt>Filter</dt><dd>Linear phase, 8191 taps, more than 100 dB of rejection.</dd>
             <dt>Edges</dt><dd>The start and end of the original are faded, over half a second for infrasound and a hundredth of a second for ultrasound, so that the cut does not make a click.</dd>
             <dt>Level</dt><dd>One gain for the whole file, so that its loudest point is at &minus;3 dB. The gain is written in the table.</dd>

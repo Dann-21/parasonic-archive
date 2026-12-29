@@ -3,6 +3,9 @@
 // that stands out, or it is louder than an unplugged channel of the same file.
 // A river is steady too, so infrasound also counts when it lies far above the
 // quietest part of the spectrum, further than any recorder's own hum.
+// An ambisonic microphone gives a better answer above 20 kHz: a real sound
+// reaches all four capsules, while each of them makes its own noise. Below
+// 20 Hz they have to move together, which wind and shaking don't do.
 
 import { percentile } from './dsp'
 import { infrasound, ultrasound } from './method'
@@ -44,7 +47,9 @@ function share(points, from, to) {
   return all > 0 ? inside / all : 0
 }
 
-export function judge({ curve, noise, rate, kind, slow, fast }) {
+const amountFor = (reach) => (reach >= 39000 ? 3 : reach >= 28000 ? 2 : reach > 0 ? 1 : 0)
+
+export function judge({ curve, noise, rate, kind, slow, fast, agreement, pressure }) {
   const top = rate / 2
   const [low] = slow.bands
   const lowMoves = Math.max(moves(low.even), moves(low.power) - 6)
@@ -53,16 +58,25 @@ export function judge({ curve, noise, rate, kind, slow, fast }) {
   const lowShare = share(curve, infrasound.low, infrasound.high)
   const floor = percentile(curve.filter(([f]) => f > 500).map(([, db]) => db), 0.05)
   const lowLevel = percentile(curve.filter(([f]) => f >= 5 && f <= infrasound.high).map(([, db]) => db), 0.5)
-  const lowPresent = lowMoves >= 6 || lowLevel - floor >= 30 || lowTone > 0 || (lowNoise !== null && lowNoise >= 6)
+  const lowPresent = pressure ? pressure.count >= 3 && pressure.share >= 0.02 : lowMoves >= 6 || lowLevel - floor >= 30 || lowTone > 0 || (lowNoise !== null && lowNoise >= 6)
   const result = {
     infrasound: {
-      present: lowPresent, moves: Math.round(lowMoves), share: lowShare, strongest: strongest(curve, infrasound.low, infrasound.high), noise: lowNoise,
-      amount: !lowPresent ? 0 : lowShare >= 0.1 ? 3 : lowShare >= 0.01 ? 2 : 1,
+      present: lowPresent, moves: Math.round(lowMoves), share: lowShare, strongest: strongest(curve, infrasound.low, infrasound.high), noise: lowNoise, together: pressure?.share,
+      amount: !lowPresent ? 0 : pressure ? (pressure.share >= 0.5 ? 3 : pressure.share >= 0.1 ? 2 : 1) : lowShare >= 0.1 ? 3 : lowShare >= 0.01 ? 2 : 1,
     },
   }
 
   if (kind === 'geophone' || top <= ultrasound.low * 1.02) {
     result.ultrasound = { present: false, amount: 0, reason: kind === 'geophone' ? 'geophone' : 'rate' }
+    return result
+  }
+  if (agreement) {
+    const enough = Math.max(0.1, 2 * agreement.chance)
+    const reach = Math.max(0, ...agreement.levels.map((v, i) => (v >= enough ? fast.edges[i][1] : 0)))
+    result.ultrasound = {
+      present: reach > 0, reach, agreement: Math.max(...agreement.levels), chance: agreement.chance, share: share(curve, ultrasound.low, top), strongest: strongest(curve, ultrasound.low, top),
+      noise: null, amount: amountFor(reach), reason: 'steady',
+    }
     return result
   }
   // the highest step in which something still happens
@@ -78,7 +92,7 @@ export function judge({ curve, noise, rate, kind, slow, fast }) {
   reach = Math.max(reach, highestTone(curve, ultrasound.low, top))
   result.ultrasound = {
     present: reach > 0, reach, moves: Math.round(most), share: share(curve, ultrasound.low, top), strongest: strongest(curve, ultrasound.low, top),
-    noise: overNoise(curve, noise, ultrasound.low, top), amount: reach >= 39000 ? 3 : reach >= 28000 ? 2 : reach > 0 ? 1 : 0, reason: 'steady',
+    noise: overNoise(curve, noise, ultrasound.low, top), amount: amountFor(reach), reason: 'steady',
   }
   return result
 }

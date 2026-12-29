@@ -265,6 +265,99 @@ export class Spectrum {
   }
 }
 
+// How much the channels of one recording agree, for each pair of frequencies in
+// "bands": 1 when they hold the same sound, near 0 when each has its own noise
+export class Agreement {
+  constructor(rate, bands, channels) {
+    this.n = 4096
+    this.fft = new FFT(this.n)
+    this.bands = bands.map(([a, b]) => [Math.ceil((a * this.n) / rate), Math.floor((b * this.n) / rate)])
+    this.low = this.bands[0]?.[0] || 0
+    this.count = Math.min(this.n / 2, this.bands.at(-1)?.[1] || 0) - this.low + 1
+    this.pairs = []
+    for (let i = 0; i < channels; i++) for (let j = 0; j < i; j++) this.pairs.push({ i, j, re: new Float64Array(this.count), im: new Float64Array(this.count) })
+    this.power = Array.from({ length: channels }, () => new Float64Array(this.count))
+    this.rest = Array.from({ length: channels }, () => new Float64Array(0))
+    this.blocks = 0
+  }
+
+  push(channels) {
+    const all = channels.map((x, c) => join([this.rest[c], x]))
+    const { n, low, count } = this
+    let at = 0
+    for (; at + n <= all[0].length; at += n) {
+      const views = all.map((x) => {
+        const re = new Float64Array(n)
+        const im = new Float64Array(n)
+        for (let i = 0; i < n; i++) re[i] = x[at + i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n))
+        this.fft.run(re, im)
+        return [re.subarray(low, low + count), im.subarray(low, low + count)]
+      })
+      views.forEach(([re, im], c) => { for (let k = 0; k < count; k++) this.power[c][k] += re[k] * re[k] + im[k] * im[k] })
+      this.pairs.forEach((p) => {
+        const [r1, i1] = views[p.i]
+        const [r2, i2] = views[p.j]
+        for (let k = 0; k < count; k++) {
+          p.re[k] += r1[k] * r2[k] + i1[k] * i2[k]
+          p.im[k] += i1[k] * r2[k] - r1[k] * i2[k]
+        }
+      })
+      this.blocks += 1
+    }
+    this.rest = all.map((x) => x.slice(at))
+  }
+
+  end() {
+    const chance = 1 / Math.sqrt(Math.max(1, this.blocks))
+    const levels = this.bands.map(([a, b]) => {
+      let sum = 0, n = 0
+      this.pairs.forEach((p) => {
+        for (let k = a - this.low; k <= b - this.low && k < this.count; k++) {
+          sum += Math.hypot(p.re[k], p.im[k]) / Math.sqrt(this.power[p.i][k] * this.power[p.j][k] || 1)
+          n += 1
+        }
+      })
+      return n ? sum / n : 0
+    })
+    return { chance, levels }
+  }
+}
+
+// Whether the capsules of an ambisonic microphone are pushed together or apart
+// at very low frequencies. Pressure in the air reaches all of them at once.
+// Wind and shaking move them against each other. Gives the share of the time,
+// in pieces of two seconds, in which they move as one.
+export function together(channels, rate, low = 4, high = 16) {
+  const n = 2 ** Math.round(Math.log2(rate * 2))
+  const fft = new FFT(n)
+  const from = Math.ceil((low * n) / rate)
+  const to = Math.floor((high * n) / rate)
+  let count = 0, all = 0
+  for (let at = 0; at + n <= channels[0].length; at += n / 2) {
+    const views = channels.map((x) => {
+      const re = new Float64Array(n)
+      const im = new Float64Array(n)
+      for (let i = 0; i < n; i++) re[i] = x[at + i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n))
+      fft.run(re, im)
+      return [re, im]
+    })
+    const product = ([ar, am], [br, bm]) => {
+      let sum = 0
+      for (let k = from; k <= to; k++) sum += ar[k] * br[k] + am[k] * bm[k]
+      return sum
+    }
+    const own = views.map((v) => product(v, v))
+    let sum = 0, pairs = 0
+    for (let i = 0; i < views.length; i++) for (let j = 0; j < i; j++) {
+      sum += product(views[i], views[j]) / Math.sqrt(own[i] * own[j] || 1)
+      pairs += 1
+    }
+    if (sum / pairs > 0.9) count += 1
+    all += 1
+  }
+  return { share: all ? count / all : 0, count }
+}
+
 export const toDb = (power) => 10 * Math.log10(Math.max(power, 1e-20))
 
 export function percentile(values, share) {

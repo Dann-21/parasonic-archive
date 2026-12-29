@@ -22,7 +22,7 @@ export function table(jobs, renamed = new Map()) {
   jobs.forEach(({ source: s, sensor, results }) => results.forEach((r) => {
     const low = r.kind === 'infrasound'
     const h = s.holds[r.kind]
-    rows.push([s.name, s.md5, s.date, s.time, stated(sensor.recorder), s.recorder, s.rate, s.bits, s.seconds.toFixed(3), s.channel, sensor.label, stated(sensor.name), stated(sensor.parameters), sensor.high || '', s.rate / 2, s.clipped, r.kind,
+    rows.push([s.name, s.md5, s.date, s.time, stated(sensor.recorder), s.recorder, s.rate, s.bits, s.seconds.toFixed(3), s.layout ? (low ? 'all 4, added into one' : 'all 4, made file is AmbiX') : s.channel, sensor.label, stated(sensor.name), stated(sensor.parameters), sensor.high || '', s.rate / 2, s.clipped, r.kind,
       h.present ? 'yes' : 'not found', h.share === undefined ? '' : (h.share * 100).toPrecision(3), !low && h.reach ? Math.round(h.reach) : '',
       ...(r.blob
         ? [renamed.get(r) || r.name, r.band[0], r.band[1], r.filter, TAPS, low ? r.speed : 1 / r.speed, low ? r.octaves : -r.octaves, r.gain.toFixed(2), r.rate, r.seconds.toFixed(3), r.level.toFixed(1)]

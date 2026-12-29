@@ -119,3 +119,6 @@
   .mirror-table th, .mirror-table td { padding-right: 10px; }
   .mirror-actions { padding-left: 0; gap: 6px 18px; }
 }
+
+.mirror-space .around { max-width: 300px; margin: 18px 0 0; }
+.mirror-space .around-inside { padding: 0 12%; line-height: 1.4; }

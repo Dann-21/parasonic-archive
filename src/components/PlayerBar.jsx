@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom'
+import Download from './Download'
 import Waveform from './Waveform'
 import { CloseIcon, PlayButton } from './Icons'
 
@@ -15,11 +17,12 @@ export default function PlayerBar({ recording, player, meta, children, onClose }
         onClick={() => player.toggle(recording)}
       />
       <div className="player-info">
-        <div className="player-title">{recording.title}</div>
+        <div className="player-title">{recording.page ? <Link to={`/recording/${recording.page}`}>{recording.title}</Link> : recording.title}</div>
         <div className="player-meta">{meta}</div>
       </div>
       <Waveform key={recording.id} recording={recording} progress={progress} onSeek={player.seek} />
       {children}
+      <Download key={'save-' + recording.id} sound={recording} icon />
       <button type="button" className="icon-btn" aria-label="Close player" onClick={onClose}><CloseIcon /></button>
     </div>
   )

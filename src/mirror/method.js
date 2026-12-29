@@ -3,7 +3,7 @@
 
 import { Decimator, FFT, Interpolator, StreamFilter, bandpass, highpass, join } from './dsp'
 
-export const VERSION = '1.1'
+export const VERSION = '1.3'
 export const TAPS = 8191
 
 // "fade" is in seconds of the original. A recording that starts or stops
@@ -41,10 +41,14 @@ export function infrasoundMirror(rate, speed = infrasound.speed) {
   }
 }
 
+// Four channels are written at 24 kHz where that holds everything, which
+// halves the file
+export const SPACE_RATE = 24000
+
 // Lowers ultrasound: remove everything below 20 kHz, then play it slower
-export function ultrasoundMirror(rate, speed = ultrasound.speed) {
+export function ultrasoundMirror(rate, speed = ultrasound.speed, usual = 48000) {
   const filter = new StreamFilter(highpass(ultrasound.low, rate, TAPS))
-  const fill = Math.max(1, Math.round(48000 / (rate / speed)))
+  const fill = Math.max(1, Math.round(usual / (rate / speed)))
   const interpolator = new Interpolator(fill)
   return {
     speed,

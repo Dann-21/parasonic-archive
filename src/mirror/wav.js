@@ -1,5 +1,7 @@
 // Reads and writes WAV files, including the long ones made by field recorders
 
+import { layoutFrom } from '../shared/ambisonic'
+
 export class NotWav extends Error {}
 
 const text = (view, at, n) => {
@@ -16,6 +18,7 @@ export async function readHeader(file) {
   if (!['RIFF', 'RF64', 'BW64'].includes(kind) || text(top, 8, 4) !== 'WAVE') throw new NotWav()
 
   const info = { recorder: '', date: '', time: '' }
+  let notes = ''
   let longData = 0
   let at = 12
   while (at + 8 <= file.size) {
@@ -35,11 +38,15 @@ export async function readHeader(file) {
       info.bits = v.getUint16(14, true)
       if (info.format === 0xfffe && size >= 26) info.format = v.getUint16(24, true)
     } else if (id === 'bext' && size >= 338) {
-      const v = await view(body, 338)
+      const v = await view(body, Math.min(size, 8192))
+      notes += text(v, 0, v.byteLength)
       const clean = (from, n) => text(v, from, n).split('\0')[0].trim()
       info.recorder = clean(256, 32)
       info.date = clean(320, 10)
       info.time = clean(330, 8)
+    } else if (id === 'iXML' || id === 'LIST') {
+      const v = await view(body, Math.min(size, 16384))
+      notes += text(v, 0, v.byteLength)
     } else if (id === 'data') {
       const left = file.size - body
       const stated = size === 0xffffffff ? longData : size
@@ -53,6 +60,7 @@ export async function readHeader(file) {
   if (!info.start || !known) throw new NotWav()
   info.frames = Math.floor(info.bytes / info.frame)
   info.seconds = info.frames / info.rate
+  info.layout = info.channels === 4 ? layoutFrom(notes) : ''
   return info
 }
 
@@ -75,10 +83,9 @@ export function decode(buffer, info) {
   })
 }
 
-// 24-bit samples of a mono sound
-export function encode(samples, gain) {
-  const out = new Uint8Array(samples.length * 3)
-  for (let i = 0, at = 0; i < samples.length; i++, at += 3) {
+// 24-bit samples of one channel, leaving room between them for the others
+export function encode(samples, gain, out = new Uint8Array(samples.length * 3), channel = 0, channels = 1) {
+  for (let i = 0, at = channel * 3; i < samples.length; i++, at += channels * 3) {
     const s = Math.max(-8388608, Math.min(8388607, Math.round(samples[i] * gain * 8388608)))
     out[at] = s & 255
     out[at + 1] = (s >> 8) & 255
@@ -88,7 +95,7 @@ export function encode(samples, gain) {
 }
 
 // The header carries a note on how the file was made, so it travels with it
-export function header(rate, bytes, note, software) {
+export function header(rate, bytes, note, software, channels = 1) {
   const pad = (s) => { const b = new TextEncoder().encode(s + '\0'); return b.length % 2 ? Uint8Array.from([...b, 0]) : b }
   const items = [['ISFT', pad(software)], ['ICMT', pad(note)]]
   const listSize = 4 + items.reduce((s, [, b]) => s + 8 + b.length, 0)
@@ -96,8 +103,8 @@ export function header(rate, bytes, note, software) {
   const v = new DataView(new ArrayBuffer(size))
   const put = (at, s) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)))
   put(0, 'RIFF'); v.setUint32(4, size - 8 + bytes + (bytes % 2), true); put(8, 'WAVEfmt '); v.setUint32(16, 16, true)
-  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, Math.round(rate), true)
-  v.setUint32(28, Math.round(rate) * 3, true); v.setUint16(32, 3, true); v.setUint16(34, 24, true)
+  v.setUint16(20, 1, true); v.setUint16(22, channels, true); v.setUint32(24, Math.round(rate), true)
+  v.setUint32(28, Math.round(rate) * 3 * channels, true); v.setUint16(32, 3 * channels, true); v.setUint16(34, 24, true)
   put(36, 'LIST'); v.setUint32(40, listSize, true); put(44, 'INFO')
   let at = 48
   items.forEach(([id, b]) => {

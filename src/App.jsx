@@ -6,6 +6,7 @@ import ListView from './components/ListView'
 const MapView = lazy(() => import('./components/MapView'))
 const MusicView = lazy(() => import('./components/MusicView'))
 const MirrorView = lazy(() => import('./components/MirrorView'))
+const RecordingView = lazy(() => import('./components/RecordingView'))
 const AboutView = lazy(() => import('./components/AboutView'))
 
 export default function App() {
@@ -27,6 +28,7 @@ export default function App() {
           <Route path="/map" element={<MapView />} />
           <Route path="/music" element={<MusicView />} />
           <Route path="/mirror" element={<MirrorView />} />
+          <Route path="/recording/:number" element={<RecordingView />} />
           <Route path="/about" element={<AboutView />} />
         </Routes>
       </Suspense>

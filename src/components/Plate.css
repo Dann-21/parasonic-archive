@@ -1,0 +1,4 @@
+.plate { position: absolute; inset: 0; width: 100%; height: 100%; }
+.plate-rings { opacity: 0.55; transition: opacity 0.5s; }
+.plate-glow { opacity: 0.35; transition: opacity 0.5s; }
+.plate-dot { fill: var(--signal); }

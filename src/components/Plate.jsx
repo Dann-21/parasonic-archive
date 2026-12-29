@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { reducedMotion } from '../shared/archive'
+import './Plate.css'
 
 const RINGS = 22
 const R = 100

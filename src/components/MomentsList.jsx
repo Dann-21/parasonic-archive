@@ -1,4 +1,6 @@
+import { Link } from 'react-router-dom'
 import { memo, useCallback, useMemo, useState } from 'react'
+import { pages } from '../data/pages'
 import { recordings } from '../data/recordings'
 import { catColors, elementsForRecording, frontierSet, matchesGeneric, nextPath } from '../shared/archive'
 import { usePlayer } from '../shared/usePlayer'
@@ -6,6 +8,7 @@ import Waveform from './Waveform'
 import { PlayButton } from './Icons'
 import { CategoryTag, ElementTags } from './Tags'
 import Reach from './Reach'
+import Download from './Download'
 
 const byId = new Map(recordings.map((r) => [r.id, r]))
 
@@ -31,6 +34,8 @@ const Moment = memo(function Moment({ recording: r, faded, flash, playing, loadi
               <button key={e} type="button" className={'entity-chip ' + (chips ? chips[i] : '')} onClick={() => onEntity(e)}>{e}</button>
             ))}
           </div>
+          <Download sound={r} label="Download WAV" />
+          {r.page && <Link className="twin-link" to={`/recording/${r.page}`}>{pages[r.page]?.space || pages[r.page]?.original?.space ? 'Listen from inside, with the original' : 'Open its page, with the original and the mirror'}</Link>}
           {r.twinId && (
             <button type="button" className="twin-link" onClick={() => onTwin(r.twinId)}>
               Go to the {byId.get(r.twinId)?.frequencyCategory.toLowerCase()} twin
